@@ -1991,12 +1991,13 @@ public partial class PinWindow
             return;
         }
 
-        // The frame of the selected element: its handles resize, its edge rotates (any tool in hand).
+        // Use the same frame hit for the cursor and the press, including the move band of selected text.
         if (_selected != null && AnnotationOps.SelectionHit(_selected, IsFreshSelection, _tool, point, 1 / _zoom) is { } frame &&
-            (frame.IsHandle || frame.Rotate))
+            (frame.IsHandle || frame.Rotate || (frame.Inside && _selected is TextAnnotation && _tool == AnnotationTool.Text)))
         {
             ClearAnnotationHover();
-            InputLayer.Cursor = frame.IsHandle ? AnnotationEditor.ResizeCursor(frame.Handle, _selected.Rotation) : ToolCursors.GetRotationCursor(true);
+            InputLayer.Cursor = frame.IsHandle ? AnnotationEditor.ResizeCursor(frame.Handle, _selected.Rotation)
+                : frame.Rotate ? ToolCursors.GetRotationCursor(true) : Cursors.SizeAll;
             return;
         }
 

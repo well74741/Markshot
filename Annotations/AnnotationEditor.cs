@@ -25,8 +25,11 @@ public sealed class AnnotationEditor : FrameworkElement
     /// <summary>How pictures on the canvas are scaled on the screen (the editor switches it with the zoom).</summary>
     public BitmapScalingMode PictureScaling { get; set; } = BitmapScalingMode.HighQuality;
 
-    /// <summary>Elements selected together (the image editor's 多选); each gets a dashed frame.</summary>
+    /// <summary>Elements selected together; one adjustment box encloses them.</summary>
     public IReadOnlyList<Annotation>? Group { get; set; }
+
+    /// <summary>The unrotated group box and angle while the group is being turned.</summary>
+    public (Rect Bounds, double Angle)? TurningGroupFrame { get; set; }
 
     /// <summary>Rounded corners of the hover frame (canvas pixels): the capture's remembered ones.</summary>
     public double HoverCornerRadius { get; set; }
@@ -248,12 +251,10 @@ public sealed class AnnotationEditor : FrameworkElement
             DrawLassoDraft(dc);
         }
 
-        if (Group is { Count: > 0 } group)
+        if (Group is { Count: > 1 } group)
         {
-            foreach (var member in group)
-            {
-                DrawGroupFrame(dc, member);
-            }
+            var (bounds, angle) = TurningGroupFrame ?? (BoundsOfGroup(group), 0d);
+            if (!bounds.IsEmpty) DrawBoxFrame(dc, bounds, angle, editing: false);
         }
 
         if (Guides is { Count: > 0 } guides)
@@ -280,16 +281,17 @@ public sealed class AnnotationEditor : FrameworkElement
         dc.Pop();
     }
 
-    /// <summary>A member of a 多选: its dashed outline (no handles), turned with it.</summary>
-    private void DrawGroupFrame(DrawingContext dc, Annotation annotation)
+    /// <summary>Canvas-aligned union of the actual turned members' bounds.</summary>
+    internal static Rect BoundsOfGroup(IEnumerable<Annotation> members)
     {
-        var unit = Scale;
-        var frame = SelectionFrame(annotation.Bounds, unit);
-        var center = new Point(frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
-        dc.PushTransform(new RotateTransform(annotation.Rotation, center.X, center.Y));
-        dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)), 1.4 * unit), frame);
-        dc.DrawRectangle(null, new Pen(Accent, 1.4 * unit) { DashStyle = new DashStyle(new[] { 4.0, 3.0 }, 0) }, frame);
-        dc.Pop();
+        var bounds = Rect.Empty;
+        foreach (var member in members)
+        {
+            bounds.Union(RotatedBounds(member));
+            if (member is NumberAnnotation { Tail: { } tail } badge && (tail - badge.Center).Length > badge.Radius * 1.3 + 8)
+                bounds.Union(tail); // the drawn arrow is not part of the badge's local box
+        }
+        return bounds;
     }
 
     /// <summary>The picking cross: open in the middle (the picked pixel stays visible), a ring in the colour.</summary>
@@ -749,19 +751,25 @@ public sealed class AnnotationEditor : FrameworkElement
             return;
         }
 
-        var frame = SelectionFrame(annotation.Bounds, unit);
-        var center = new Point(frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
         if (annotation.PointHandles.Count > 0)
         {
             DrawPointHandles(dc, annotation, unit); // (a 序号's arrow head, which does not turn with it)
         }
 
-        dc.PushTransform(new RotateTransform(annotation.Rotation, center.X, center.Y));
+        DrawBoxFrame(dc, annotation.Bounds, annotation.Rotation, editing);
+    }
+
+    private void DrawBoxFrame(DrawingContext dc, Rect bounds, double rotation, bool editing)
+    {
+        var unit = Scale;
+        var frame = SelectionFrame(bounds, unit);
+        var center = new Point(frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
+        dc.PushTransform(new RotateTransform(rotation, center.X, center.Y));
 
         // The same line as the hover preview (solid, 3 DIP); the selection only adds the handles and grips.
         dc.DrawRectangle(null, new Pen(Accent, 3 * unit) { LineJoin = PenLineJoin.Miter }, frame);
 
-        var handle = (editing ? 6 : 7) * unit;
+        var handle = HandleSizeDip(editing) * unit;
         var handlePen = new Pen(Brushes.White, unit);
         foreach (var point in HandleCenters(frame))
         {
@@ -785,6 +793,8 @@ public sealed class AnnotationEditor : FrameworkElement
         dc.Pop();
     }
 
+    private static double HandleSizeDip(bool editing) => editing ? 6 : 7;
+
     private const double GripRadius = 13;     // DIP, arc radius around the corner
     private const double GripSweep = 34;      // degrees either side of the diagonal
     private const double GripHitRadius = 9;   // DIP around the arc's middle
@@ -793,24 +803,51 @@ public sealed class AnnotationEditor : FrameworkElement
 
     /// <summary>
     /// Frame of a text being typed: handles resize, grips rotate and the band around the
-    /// text (inside and just outside the dashed line) moves it; the text itself is left to
-    /// the caret.
+    /// text (inside and just outside the outline) moves it; the text itself is left to the caret.
     /// </summary>
-    public static FrameHit HitEditFrame(Annotation annotation, Point point, double unit)
-    {
-        var hit = HitFrame(annotation, point, unit, handlesOnly: true);
-        if (hit.Any)
-        {
-            return hit;
-        }
+    public static FrameHit HitEditFrame(Annotation annotation, Point point, double unit) =>
+        annotation is TextAnnotation text
+            ? HitTextFrame(text, point, unit, editing: true)
+            : HitFrame(annotation, point, unit, handlesOnly: true);
 
-        var bounds = annotation.Bounds;
+    private static FrameHit HitTextFrame(TextAnnotation text, Point point, double unit, bool editing, bool handlesOnly = false)
+    {
+        var bounds = text.Bounds;
         var frame = SelectionFrame(bounds, unit);
         var center = new Point(frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
-        var local = RotatePoint(point, center, -annotation.Rotation);
-        var outer = frame;
-        outer.Inflate(6 * unit, 6 * unit);
-        return outer.Contains(local) && !bounds.Contains(local) ? new FrameHit(-1, false, true) : FrameHit.None;
+        var local = RotatePoint(point, center, -text.Rotation);
+        if (editing && bounds.Contains(local))
+        {
+            return FrameHit.None;
+        }
+
+        // Only the squares resize text, not the outline between them. Use the drawn size,
+        // including its half-DIP border, with a small allowance for pointing.
+        var half = (HandleSizeDip(editing) / 2 + 1) * unit;
+        var handles = HandleCenters(frame);
+        for (var i = 0; i < handles.Length; i++)
+        {
+            if (Math.Abs(local.X - handles[i].X) <= half && Math.Abs(local.Y - handles[i].Y) <= half)
+            {
+                return new FrameHit(i, false, false);
+            }
+        }
+
+        // The arrows hug the outer quarter of each corner. Hit the band around the arc
+        // (including its arrowheads), not the broad invisible disk used by generic frames.
+        for (var i = 0; i < CornerDirections.Length; i++)
+        {
+            var offset = local - handles[2 * i];
+            var direction = CornerDirections[i];
+            if (offset.X * direction.X >= 0 && offset.Y * direction.Y >= 0 &&
+                Math.Abs(offset.Length - GripRadius * unit) <= 3.5 * unit)
+            {
+                return new FrameHit(-1, true, false);
+            }
+        }
+
+        frame.Inflate(6 * unit, 6 * unit);
+        return !handlesOnly && frame.Contains(local) ? new FrameHit(-1, false, true) : FrameHit.None;
     }
 
     /// <summary>Middle points of the four rotation grips (frame-local coordinates).</summary>
@@ -881,9 +918,17 @@ public sealed class AnnotationEditor : FrameworkElement
             return !handlesOnly && annotation.HitTest(point, 4 * unit) ? new FrameHit(-1, false, true) : FrameHit.None;
         }
 
-        var frame = SelectionFrame(annotation.Bounds, unit);
+        return annotation is TextAnnotation text
+            ? HitTextFrame(text, point, unit, editing: false, handlesOnly: handlesOnly)
+            : HitBoxFrame(annotation.Bounds, annotation.Rotation, point, unit, handlesOnly);
+    }
+
+    internal static FrameHit HitBoxFrame(Rect bounds, double rotation, Point point, double unit, bool handlesOnly = false)
+    {
+        if (bounds.IsEmpty) return FrameHit.None;
+        var frame = SelectionFrame(bounds, unit);
         var center = new Point(frame.X + frame.Width / 2, frame.Y + frame.Height / 2);
-        var local = RotatePoint(point, center, -annotation.Rotation);
+        var local = RotatePoint(point, center, -rotation);
 
         var handles = HandleCenters(frame);
         for (var i = 0; i < handles.Length; i++)

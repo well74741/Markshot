@@ -80,11 +80,14 @@ static class Program
         if (mode == "round78") Round78Test.Run();
         if (mode == "round79") Round79Test.Run();
         if (mode == "round80") Round80Test.Run();
+        if (mode == "textframe") TextFrameRegression.Run();
+        if (mode == "groupframe") GroupFrameRegression.Run();
         if (mode == "quicktray") QuickTrayTest.Run();
         if (mode == "mtprobe") MtProbe.Run();
         if (mode == "pageprobe") PageProbe.Run();
         if (mode == "captureprobe") CaptureProbe.Run();
         if (mode == "menu") MenuProbe.Run();
+        if (mode == "inlinetextmenu") InlineTextMenuRegression.Run();
         if (mode == "support") SupportTest.Run();
         if (mode == "history") HistoryTest.Run();
         if (mode == "stitch") StitchTest.Run();

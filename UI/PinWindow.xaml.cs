@@ -732,6 +732,28 @@ public partial class PinWindow : Window
             return;
         }
 
+        if (!_locked && IsEditor && _editMode && _tool == AnnotationTool.Text &&
+            e.OriginalSource is DependencyObject source && IsInsideElement(source, ImageHost))
+        {
+            // Editor frames can extend past InputLayer, where the surrounding stage gets the press.
+            var dip = e.GetPosition(ImageHost);
+            if (!new Rect(0, 0, ImageHost.ActualWidth, ImageHost.ActualHeight).Contains(dip))
+            {
+                var pixel = ToPixels(dip);
+                var hit = _textEditor.Target is { } editing
+                    ? AnnotationEditor.HitEditFrame(editing, pixel, Editor.Scale)
+                    : _selected is TextAnnotation selected
+                        ? AnnotationEditor.HitFrame(selected, pixel, Editor.Scale)
+                        : FrameHit.None;
+                if (hit.Any)
+                {
+                    Input_MouseLeftButtonDown(InputLayer, e);
+                }
+            }
+
+            return;
+        }
+
         if (_locked || (_editMode && _tool != AnnotationTool.None && _tool != AnnotationTool.Select))
         {
             return;

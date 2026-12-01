@@ -49,6 +49,7 @@ public sealed class InlineTextEditor
         _box = box;
         _canvas = canvas;
         _box.Visibility = Visibility.Collapsed;
+        _box.ContextMenu = CreateTextMenu(_box);
         _box.TextChanged += OnTextChanged;
         _box.PreviewKeyDown += OnPreviewKeyDown;
         _box.PreviewMouseWheel += (_, e) =>
@@ -130,6 +131,19 @@ public sealed class InlineTextEditor
             return false;
         }
 
+        if (!_box.CaptureMouse())
+        {
+            return false;
+        }
+
+        PrepareFrameDrag(target, pixel, hit);
+        _framing = true;
+        _box.Cursor = FrameCursorAt(pixel) ?? Cursors.SizeAll;
+        return true;
+    }
+
+    private void PrepareFrameDrag(TextAnnotation target, Point pixel, FrameHit hit)
+    {
         _dragHit = hit;
         _dragStartBounds = target.Bounds;
         _dragCenter = new Point(_dragStartBounds.X + _dragStartBounds.Width / 2, _dragStartBounds.Y + _dragStartBounds.Height / 2);
@@ -140,16 +154,11 @@ public sealed class InlineTextEditor
         _dragStarted = false;
         _dragGrab = hit.IsHandle ? AnnotationOps.ResizeGrab(_dragStartBounds, target.Rotation, hit.Handle, pixel) : default;
         _dragStartState = (target.Position, target.FontSize, target.Rotation);
-        _framing = _box.CaptureMouse();
-        if (_framing)
-        {
-            _box.Cursor = FrameCursorAt(pixel) ?? Cursors.SizeAll;
-        }
-
-        return _framing;
     }
 
-    private void DragFrame(Point pixel)
+    private void DragFrame(Point pixel) => UpdateFrameDrag(pixel, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+
+    private void UpdateFrameDrag(Point pixel, bool shift)
     {
         if (Target is not { } target)
         {
@@ -167,7 +176,6 @@ public sealed class InlineTextEditor
             _dragStarted = true;
         }
 
-        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         if (_dragHit.Rotate)
         {
             var angle = Math.Atan2(pixel.Y - _dragCenter.Y, pixel.X - _dragCenter.X) * 180 / Math.PI;
@@ -218,15 +226,13 @@ public sealed class InlineTextEditor
         _canvas.InvalidateVisual();
     }
 
-    private double Unit => 1 / (_canvas.Scale <= 0 ? 1 : _canvas.Scale);
+    // The canvas draws image pixels at 1 / Scale DIPs per pixel. Captured moves must use
+    // the same pixels-per-DIP conversion as the host that may have supplied the press.
+    private double Unit => _canvas.Scale <= 0 ? 1 : _canvas.Scale;
 
-    /// <summary>Pointer position in image pixels (the canvas draws pixels at Scale DIP each).</summary>
-    private Point PixelOf(MouseEventArgs e)
-    {
-        var dip = e.GetPosition(_canvas);
-        var scale = _canvas.Scale <= 0 ? 1 : _canvas.Scale;
-        return new Point(dip.X / scale, dip.Y / scale);
-    }
+    private Point PixelOf(MouseEventArgs e) => PixelFromDip(e.GetPosition(_canvas));
+
+    private Point PixelFromDip(Point dip) => new(dip.X * Unit, dip.Y * Unit);
 
     public TextAnnotation? Target { get; private set; }
 
@@ -303,7 +309,7 @@ public sealed class InlineTextEditor
             return;
         }
 
-        var scale = _canvas.Scale <= 0 ? 1 : _canvas.Scale;
+        var scale = Unit;
         var size = target.MeasureText();
 
         _box.FontFamily = TextAnnotation.FamilyOf(target.FontName);
@@ -468,9 +474,25 @@ public sealed class InlineTextEditor
 
     private Point ToBoxPoint(Point pixel)
     {
-        var scale = _canvas.Scale <= 0 ? 1 : _canvas.Scale;
+        var scale = Unit;
         var dip = new Point(pixel.X / scale - Canvas.GetLeft(_box), pixel.Y / scale - Canvas.GetTop(_box));
         return _box.RenderTransform.Inverse?.Transform(dip) ?? dip;
+    }
+
+    private static ContextMenu CreateTextMenu(TextBox box)
+    {
+        // The popup inherits attached text metrics from its placement target.
+        // Keep annotation-sized line heights out of the app's themed menu rows.
+        var menu = new ContextMenu();
+        TextBlock.SetLineHeight(menu, double.NaN);
+        TextBlock.SetLineStackingStrategy(menu, LineStackingStrategy.MaxHeight);
+        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
+        {
+            // WPF supplies each command's localized header and keyboard gesture.
+            menu.Items.Add(new MenuItem { CommandTarget = box, Command = command });
+        }
+
+        return menu;
     }
 
     private static string Normalize(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');

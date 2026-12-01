@@ -14,7 +14,7 @@ namespace Markshot.UI;
 /// picture (or the first one). Every operation is one undo step. Opens files, takes dropped files,
 /// saves in the common formats and pins the result back onto the screen.
 /// </summary>
-public sealed class ImageEditorWindow : PinWindow
+public sealed partial class ImageEditorWindow : PinWindow
 {
     private const int PreviewSide = 1400;
 
@@ -203,6 +203,10 @@ public sealed class ImageEditorWindow : PinWindow
         _stage.PreviewMouseLeftButtonDown += Stage_SelectDown;
         _stage.PreviewMouseMove += Stage_SelectMove;
         _stage.PreviewMouseLeftButtonUp += Stage_SelectUp;
+        _stage.LostMouseCapture += (_, e) =>
+        {
+            if (_groupMoving && ReferenceEquals(e.OriginalSource, _stage)) EndSelectDrag(_groupLast);
+        };
         _stage.MouseLeftButtonDown += (_, _) =>
         {
             // A click on the empty space around the image: deselect.
@@ -471,6 +475,7 @@ public sealed class ImageEditorWindow : PinWindow
         var reverted = _groupMoving && _history.CancelGesture(Editor.Items);
         _groupMoving = _groupCopyDrag = _groupMoved = _marqueeOn = false;
         _groupDragSelection = Array.Empty<int>();
+        ResetGroupAdjustment();
         Editor.Marquee = null;
         Editor.Guides = null;
         if (_stage.IsMouseCaptured) _stage.ReleaseMouseCapture();
@@ -1784,7 +1789,7 @@ public sealed class ImageEditorWindow : PinWindow
         }
         else if (_group.Count > 1)
         {
-            text = $"已选 {_group.Count} 个元素 · 拖动一起移动 · 方向键微调 · Delete 删除 · Shift 加选 / Ctrl 减选 · 裁切与变形作用于选中元素";
+            text = $"已选 {_group.Count} 个元素 · 拖框内移动 · 拖手柄缩放 · 拖弧形箭头旋转 · Ctrl+C 复制 · Shift 加选 / Ctrl 减选";
         }
         else if (_selected != null)
         {
@@ -2141,7 +2146,7 @@ public sealed class ImageEditorWindow : PinWindow
         return new Point(wanted.X + shift.X, wanted.Y + shift.Y);
     }
 
-    private Rect GroupBounds() => _group.Aggregate(Rect.Empty, (union, member) => { union.Union(AnnotationEditor.RotatedBounds(member)); return union; });
+    private Rect GroupBounds() => AnnotationEditor.BoundsOfGroup(_group);
 
     /// <summary>对齐 / 分布 of a 多选 (one undo step).</summary>
     public void AlignGroup(string how)
@@ -2252,10 +2257,14 @@ public sealed class ImageEditorWindow : PinWindow
 
         _group.Clear();
         Editor.Group = null;
+        Editor.TurningGroupFrame = null;
+        _stage.Cursor = null;
         Editor.InvalidateVisual();
     }
 
-    private bool InGroup(Point pixel) => _group.Any(member => AnnotationEditor.RotatedBounds(member).Contains(pixel));
+    private FrameHit GroupFrameAt(Point pixel) => _group.Count > 1
+        ? AnnotationEditor.HitBoxFrame(GroupBounds(), 0, pixel, 1 / _zoom)
+        : FrameHit.None;
 
     /// <summary>框选 done: what the rectangle touches replaces (0), joins (1, Shift) or leaves (2, Ctrl) the selection.</summary>
     public void MarqueeSelect(Rect area, int mode)
@@ -2294,7 +2303,7 @@ public sealed class ImageEditorWindow : PinWindow
         {
             // The handles / rotation of the one selected element: the canvas handles them.
             var frame = AnnotationEditor.HitFrame(_selected, point, 1 / _zoom);
-            if (frame.IsHandle || frame.Rotate)
+            if (frame.IsHandle || frame.Rotate || (frame.Inside && _selected is TextAnnotation))
             {
                 return;
             }
@@ -2327,10 +2336,9 @@ public sealed class ImageEditorWindow : PinWindow
             return;
         }
 
-        if (_group.Count > 1 && InGroup(point))
+        if (GroupFrameAt(point) is { Any: true } groupHit)
         {
-            // Inside the 多选: they move together.
-            BeginGroupMove(point, (Keyboard.Modifiers & ModifierKeys.Alt) != 0);
+            BeginGroupAdjustment(point, groupHit, (Keyboard.Modifiers & ModifierKeys.Alt) != 0);
             e.Handled = true;
             return;
         }
@@ -2359,6 +2367,7 @@ public sealed class ImageEditorWindow : PinWindow
 
     private void BeginGroupMove(Point point, bool copy, bool captureMouse = true)
     {
+        ResetGroupAdjustment();
         BeforeElementMutation();
         _groupDragSelection = _group.Select(item => Editor.Items.IndexOf(item)).ToArray();
         _groupMoving = true;
@@ -2380,13 +2389,24 @@ public sealed class ImageEditorWindow : PinWindow
 
     private void Stage_SelectMove(object sender, MouseEventArgs e)
     {
+        var at = e.GetPosition(ImageHost);
+        var point = new Point(at.X / _zoom, at.Y / _zoom);
         if (!_marqueeOn && !_groupMoving)
         {
+            if (_overlay == null && !_textEditor.IsActive && _tool is (AnnotationTool.None or AnnotationTool.Select) &&
+                GroupFrameAt(point) is { Any: true } hit)
+            {
+                SetGroupFrameCursor(hit);
+                e.Handled = true;
+            }
+            else if (_stage.Cursor != null)
+            {
+                _stage.Cursor = null;
+                UpdateCursor(point);
+            }
             return;
         }
 
-        var at = e.GetPosition(ImageHost);
-        var point = new Point(at.X / _zoom, at.Y / _zoom);
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             EndSelectDrag(point);
@@ -2399,45 +2419,7 @@ public sealed class ImageEditorWindow : PinWindow
         }
         else
         {
-            var delta = point - _groupLast;
-            if (!_groupMoved && delta.Length * _zoom < 2)
-            {
-                return;
-            }
-
-            if (!_groupMoved)
-            {
-                _groupMoved = true;
-                _history.CommitArmed();
-                CommitGroupDuplicateDrag();
-                UpdateUndoButtons();
-                _groupStart = GroupBounds();
-                _groupPress = _groupLast;
-            }
-
-            var box = GroupBounds();
-            // Shift locks the group move to one axis (like a single element and the pin window).
-            var gx = point.X - _groupPress.X;
-            var gy = point.Y - _groupPress.Y;
-            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
-            {
-                if (Math.Abs(gx) >= Math.Abs(gy))
-                {
-                    gy = 0;
-                }
-                else
-                {
-                    gx = 0;
-                }
-            }
-
-            var place = Snap(_group, new Rect(_groupStart.X + gx, _groupStart.Y + gy, _groupStart.Width, _groupStart.Height));
-            foreach (var member in _group)
-            {
-                member.Translate(place.X - box.X, place.Y - box.Y);
-            }
-
-            _groupLast = point;
+            UpdateGroupGesture(point, Keyboard.Modifiers);
         }
 
         Editor.InvalidateVisual();
@@ -2458,10 +2440,7 @@ public sealed class ImageEditorWindow : PinWindow
 
     private void EndSelectDrag(Point point)
     {
-        if (_stage.IsMouseCaptured)
-        {
-            _stage.ReleaseMouseCapture();
-        }
+        if (_groupMoving && point != _groupLast) UpdateGroupGesture(point, Keyboard.Modifiers);
 
         if (_marqueeOn)
         {
@@ -2481,7 +2460,10 @@ public sealed class ImageEditorWindow : PinWindow
         _groupMoved = false;
         _groupDragSelection = Array.Empty<int>();
         _history.Disarm();
+        ResetGroupAdjustment();
         Editor.Guides = null;
+        if (_stage.IsMouseCaptured) _stage.ReleaseMouseCapture();
+        Editor.InvalidateVisual();
     }
 
     private void DeleteGroup()
@@ -2522,10 +2504,12 @@ public sealed class ImageEditorWindow : PinWindow
     /// <summary>A pasted group is selected together: it moves and transforms as one.</summary>
     private protected override void PasteGroupSelection(IReadOnlyList<Annotation> pasted) => SelectElements(pasted);
 
+    private bool CanCopyGroup => _group.Count > 1 && _group.All(AnnotationClipboard.CanCopyGroupMember);
+
     /// <summary>Ctrl+C with a 多选: the elements are copied (the composed canvas picture is not).</summary>
     private protected override bool CopySelectionOrCanvas()
     {
-        if (_group.Count < 2 || _group.Any(item => !AnnotationClipboard.CanCopy(item)))
+        if (!CanCopyGroup)
         {
             return false;
         }
@@ -3605,6 +3589,12 @@ public sealed class ImageEditorWindow : PinWindow
 
     private protected override bool EditorKey(Key key, bool control)
     {
+        if (_groupMoving || _marqueeOn)
+        {
+            if (key == Key.Escape && !control) CancelGesture();
+            return true; // don't change the selected layers while a frame is being dragged
+        }
+
         if (_overlay != null)
         {
             switch (key)
@@ -3754,7 +3744,7 @@ public sealed class ImageEditorWindow : PinWindow
 
         var at = e.GetPosition(ImageHost);
         var pixel = new Point(at.X / _zoom, at.Y / _zoom);
-        if (InGroup(pixel) || (_selected != null && AnnotationEditor.RotatedBounds(_selected).Contains(pixel)))
+        if (GroupFrameAt(pixel).Any || (_selected != null && AnnotationEditor.RotatedBounds(_selected).Contains(pixel)))
         {
             return false;
         }
@@ -3807,6 +3797,7 @@ public sealed class ImageEditorWindow : PinWindow
             Add($"置于底层（{_group.Count} 个）", () => MoveGroupLayer(false), "");
             Add("左右翻转选中元素", () => FlipSelectedElements(true), "");
             Add("上下翻转选中元素", () => FlipSelectedElements(false), "");
+            if (CanCopyGroup) Add("复制选中的元素", () => CopySelectionOrCanvas(), "Ctrl+C");
             Add("删除选中的元素", DeleteGroup, "Delete");
             menu.Items.Add(new Separator());
         }
@@ -3855,7 +3846,7 @@ public sealed class ImageEditorWindow : PinWindow
 
         Add("打开图片…", OpenDialog, "Ctrl+O");
         Add("保存…", Save, "Ctrl+S");
-        Add("复制", Copy, "Ctrl+C");
+        if (!CanCopyGroup) Add("复制", Copy, "Ctrl+C");
         Add("贴到屏幕", PinToScreen, "Ctrl+T");
         menu.Items.Add(new Separator());
         Add("适应窗口", Fit, "Ctrl+0");
@@ -4082,11 +4073,7 @@ public sealed class ImageEditorWindow : PinWindow
 
     private protected override void Copy()
     {
-        if (_group.Count >= 2 && _group.All(AnnotationClipboard.CanCopy))
-        {
-            AnnotationClipboard.CopyGroup(_group); // elements, not the composed canvas picture
-            return;
-        }
+        if (CopySelectionOrCanvas()) return; // elements, not the composed canvas picture
 
         if (_hasImage && ClipboardService.CopyImage(ComposeEditedImage()))
         {
