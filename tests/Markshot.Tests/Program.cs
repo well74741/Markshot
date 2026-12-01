@@ -82,6 +82,8 @@ static class Program
         if (mode == "round80") Round80Test.Run();
         if (mode == "textframe") TextFrameRegression.Run();
         if (mode == "groupframe") GroupFrameRegression.Run();
+        if (mode == "pen-canvas-sample") PenCanvasSampleRegression.Run();
+        if (mode == "off-canvas-draw") OffCanvasDrawRegression.Run();
         if (mode == "quicktray") QuickTrayTest.Run();
         if (mode == "mtprobe") MtProbe.Run();
         if (mode == "pageprobe") PageProbe.Run();

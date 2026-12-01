@@ -153,7 +153,7 @@ static class Round55Test
         // ---- a move measures from its own press (it jumped by the press that drew the element)
         {
             var source = File.ReadAllText(Repo.File("UI/PinWindow.Editing.cs"));
-            var down = source[source.IndexOf("private void Input_MouseLeftButtonDown", StringComparison.Ordinal)..];
+            var down = source[source.IndexOf("void Input_MouseLeftButtonDown(", StringComparison.Ordinal)..];
             Check(down.IndexOf("_pressPoint = point;", StringComparison.Ordinal) is > 0 and < 300, "every press sets the point a move is measured from");
             var frame = File.ReadAllText(Repo.File("Annotations/AnnotationEditor.cs"));
             Check(frame.Contains("new Pen(Accent, 1.6 * unit)"), "the rotation grips are the frame's blue");

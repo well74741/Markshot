@@ -58,15 +58,62 @@ public sealed class PenEyedropper
         _editor.InvalidateVisual();
     }
 
-    /// <summary>The colour of one pixel of a picture (null outside it or where it is see-through).</summary>
-    public static Color? Sample(BitmapSource image, Point pixel)
+    /// <summary>Samples the current canvas content at native resolution, without rendering its UI or a full frame.</summary>
+    public static Color? SampleCanvas(Annotations.AnnotationEditor editor, Point pixel, BitmapSource source,
+        double sourceOpacity = 1, BitmapSource? overlay = null, Rect overlayArea = default)
     {
-        var x = (int)Math.Floor(pixel.X);
-        var y = (int)Math.Floor(pixel.Y);
-        if (x < 0 || y < 0 || x >= image.PixelWidth || y >= image.PixelHeight)
+        if (!InImage(source, pixel) || editor.ContentArea(source) is not { } area)
         {
             return null;
         }
+
+        var x = Math.Floor(pixel.X);
+        var y = Math.Floor(pixel.Y);
+        if (!area.Bounds.IntersectsWith(new Rect(x, y, 1, 1)))
+        {
+            return null;
+        }
+
+        var visual = new DrawingVisual();
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+        using (var dc = visual.RenderOpen())
+        {
+            // The target sees only the pixel containing the pointer; keep the canvas's pixel grid aligned.
+            dc.PushTransform(new TranslateTransform(-x, -y));
+            dc.PushClip(Annotations.Cutouts.Exclude(editor.Items, area));
+            dc.PushOpacity(sourceOpacity);
+            dc.DrawImage(source, new Rect(0, 0, source.PixelWidth, source.PixelHeight));
+            dc.Pop();
+            if (overlay != null)
+            {
+                dc.DrawImage(overlay, overlayArea);
+            }
+
+            dc.Pop();
+            dc.PushClip(area);
+            editor.DrawContentLayers(dc, showHover: false);
+            dc.Pop();
+            dc.Pop();
+        }
+
+        var target = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+        target.Render(visual);
+        return Sample(target, new Point());
+    }
+
+    private static bool InImage(BitmapSource image, Point pixel) =>
+        pixel.X >= 0 && pixel.Y >= 0 && pixel.X < image.PixelWidth && pixel.Y < image.PixelHeight;
+
+    /// <summary>The colour of one pixel of a picture (null outside it or where it is see-through).</summary>
+    public static Color? Sample(BitmapSource image, Point pixel)
+    {
+        if (!InImage(image, pixel))
+        {
+            return null;
+        }
+
+        var x = (int)Math.Floor(pixel.X);
+        var y = (int)Math.Floor(pixel.Y);
 
         BitmapSource bgra = image.Format == PixelFormats.Bgra32 || image.Format == PixelFormats.Pbgra32
             ? image
@@ -80,9 +127,9 @@ public sealed class PenEyedropper
 
         if (bgra.Format == PixelFormats.Pbgra32 && px[3] < 255)
         {
-            // Premultiplied: back to the real colour.
-            var a = px[3] / 255.0;
-            return Color.FromRgb((byte)Math.Min(255, px[2] / a), (byte)Math.Min(255, px[1] / a), (byte)Math.Min(255, px[0] / a));
+            // Premultiplied: recover straight RGB, rounding rather than truncating each channel.
+            byte Straight(byte channel) => (byte)Math.Min(255, (channel * 255 + px[3] / 2) / px[3]);
+            return Color.FromRgb(Straight(px[2]), Straight(px[1]), Straight(px[0]));
         }
 
         return Color.FromRgb(px[2], px[1], px[0]);

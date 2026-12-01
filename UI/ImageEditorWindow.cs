@@ -188,9 +188,27 @@ public sealed partial class ImageEditorWindow : PinWindow
         // The checkerboard behind see-through parts covers only the visible part of the picture: on the
         // picture itself it would be tiled over the whole (zoomed) size, which made zooming in slow.
         ImageHost.Background = Brushes.Transparent;
-        // A transparent area far around the canvas: a selected element's frame and handles can stick out of
-        // the canvas (or lie beside it) and still be grabbed, its cursors shown.
-        ImageHost.Children.Insert(0, new System.Windows.Shapes.Rectangle { Fill = Brushes.Transparent, Margin = new Thickness(-20000) });
+        // The margin catches presses beyond the image for both adjustment handles and drawing.
+        // Keep InputLayer itself at the image origin so a captured drag uses the same canvas coordinates.
+        var marginInput = new System.Windows.Shapes.Rectangle { Fill = Brushes.Transparent, Margin = new Thickness(-20000) };
+        ImageHost.Children.Insert(0, marginInput);
+        marginInput.MouseLeftButtonDown += (_, e) =>
+        {
+            if (CanDrawFromCanvasMargin) Input_MouseLeftButtonDown(marginInput, e);
+        };
+        marginInput.MouseMove += (_, e) =>
+        {
+            if (CanDrawFromCanvasMargin)
+            {
+                Input_MouseMove(marginInput, e);
+                marginInput.Cursor = InputLayer.Cursor;
+                e.Handled = true;
+            }
+            else
+            {
+                marginInput.Cursor = null;
+            }
+        };
         _checker.Fill = CheckerBrush();
         Theme.Changed += OnThemeChanged;
         _stage = new Canvas { ClipToBounds = true, Background = Brushes.Transparent, Focusable = false };
@@ -1850,6 +1868,9 @@ public sealed partial class ImageEditorWindow : PinWindow
     /// <summary>One wheel notch of zoom at a point of the view.</summary>
     public void ZoomAt(int delta, Point at) => SetZoom(_zoom * (delta > 0 ? 1.1 : 1 / 1.1), at);
 
+    private bool CanDrawFromCanvasMargin => _hasImage && _overlay == null && !_panning && !_pickingKey &&
+        !_marqueeOn && !_groupMoving && IsDrawingToolActive;
+
     private void Stage_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         // The keyboard goes back to the canvas when it is clicked (the size boxes apply on Enter only).
@@ -2034,7 +2055,8 @@ public sealed partial class ImageEditorWindow : PinWindow
     private string PictureKey() => string.Join(";", Editor.Items.OfType<ImageAnnotation>().Select(p =>
         $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Image)},{p.Rect},{p.Rotation},{p.Opacity},{p.Hidden},{p.Radius},{p.ShadowSize},{p.BorderWidth},{p.EraseMasks?.Count ?? 0}")) + $"|{_baseImage.PixelWidth}x{_baseImage.PixelHeight}";
 
-    private protected override BitmapSource EyedropSource => MosaicSource;
+    // The colour-key tool deliberately samples picture layers, not pen or shape marks.
+    private BitmapSource EyedropSource => MosaicSource;
 
     /// <summary>What a mosaic blurs: the pictures as they lie on the canvas.</summary>
     private protected override BitmapSource MosaicSource

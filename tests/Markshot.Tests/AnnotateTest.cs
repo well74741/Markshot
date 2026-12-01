@@ -370,10 +370,10 @@ static class AnnotateTest
             var flat = ed.Composite;
             Check(flat.PixelWidth == 400 && PixelA(flat, 5, 5) == 0, "the added background is transparent");
 
-            // 吸色 reads the pictures on the canvas
+            // The separate colour-key tool still samples just the pictures, not the drawn annotations.
             var source = (BitmapSource)typeof(ImageEditorWindow).GetProperty("EyedropSource", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(ed)!;
             Check(PenEyedropper.Sample(source, new Point(60, 40)) == Colors.White && PenEyedropper.Sample(source, new Point(5, 5)) == null,
-                "吸色: the colour of the picture under the cross, nothing on the empty background");
+                "colour-key sampling keeps the picture colour and ignores empty background");
             var bar = (AnnotationToolbar)Get(ed, "Toolbar");
             bar.PickColor(Color.FromRgb(10, 120, 200));
             Check(bar.Color == Color.FromRgb(10, 120, 200), "a picked colour becomes the pen's colour");

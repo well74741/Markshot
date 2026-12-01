@@ -162,18 +162,8 @@ public sealed class AnnotationEditor : FrameworkElement
 
         dc.PushTransform(new ScaleTransform(1 / Scale, 1 / Scale));
 
-        var hasSelection = ShowSelectionChrome && Selection.Width > 0 && Selection.Height > 0;
-        Geometry? area = null;
-        if (hasSelection)
-        {
-            area = SelectionPath ?? new RectangleGeometry(Selection, SelectionCornerRadius, SelectionCornerRadius);
-        }
-        else if (Source != null)
-        {
-            // Elements never paint outside the image (a pin); frames and grips still may.
-            area = new RectangleGeometry(new Rect(0, 0, Source.PixelWidth, Source.PixelHeight), SourceCornerRadius, SourceCornerRadius);
-        }
-
+        var hasSelection = HasSelectionArea;
+        var area = ContentArea(Source);
         var visible = area == null ? null : Cutouts.Exclude(Items, area);
         if (area != null)
         {
@@ -190,29 +180,7 @@ public sealed class AnnotationEditor : FrameworkElement
             Dispatcher.BeginInvoke(new Action(() => CutoutsChanged?.Invoke()));
         }
 
-        var live = LiveEraser is { Count: > 0 } ? EraseStroke.Widen(LiveEraser, LiveEraserWidth) : null;
-        ImageAnnotation.Scaling = PictureScaling;
-        foreach (var (annotation, above) in Layered(Items, Preview as SpotlightAnnotation))
-        {
-            if (above != null)
-            {
-                dc.PushClip(above);
-            }
-
-            DrawItem(dc, annotation, live, ReferenceEquals(annotation, HoverWatermark) ? Accent : null, LiveEraserStrength,
-                LiveEraser, LiveEraserWidth, LiveEraserSoftness);
-            if (above != null)
-            {
-                dc.Pop();
-            }
-        }
-
-        ImageAnnotation.Scaling = BitmapScalingMode.HighQuality; // saved / copied pictures always are
-
-        if (Preview != null)
-        {
-            DrawItem(dc, Preview); // a spotlight being drawn joined the others' group above (drawn by its first one)
-        }
+        DrawContentLayers(dc, showHover: true);
 
         if (!hasSelection && Source != null)
         {
@@ -279,6 +247,46 @@ public sealed class AnnotationEditor : FrameworkElement
         }
 
         dc.Pop();
+    }
+
+    private bool HasSelectionArea => ShowSelectionChrome && Selection.Width > 0 && Selection.Height > 0;
+
+    internal Geometry? ContentArea(BitmapSource? source) => HasSelectionArea
+        ? SelectionPath ?? new RectangleGeometry(Selection, SelectionCornerRadius, SelectionCornerRadius)
+        : source == null ? null : new RectangleGeometry(new Rect(0, 0, source.PixelWidth, source.PixelHeight), SourceCornerRadius, SourceCornerRadius);
+
+    /// <summary>Draws the current canvas layers in native coordinates, including content previews but not UI chrome.</summary>
+    internal void DrawContentLayers(DrawingContext dc, bool showHover)
+    {
+        var live = LiveEraser is { Count: > 0 } ? EraseStroke.Widen(LiveEraser, LiveEraserWidth) : null;
+        var previousScaling = ImageAnnotation.Scaling;
+        ImageAnnotation.Scaling = PictureScaling;
+        try
+        {
+            foreach (var (annotation, above) in Layered(Items, Preview as SpotlightAnnotation))
+            {
+                if (above != null)
+                {
+                    dc.PushClip(above);
+                }
+
+                DrawItem(dc, annotation, live, showHover && ReferenceEquals(annotation, HoverWatermark) ? Accent : null, LiveEraserStrength,
+                    LiveEraser, LiveEraserWidth, LiveEraserSoftness);
+                if (above != null)
+                {
+                    dc.Pop();
+                }
+            }
+        }
+        finally
+        {
+            ImageAnnotation.Scaling = previousScaling;
+        }
+
+        if (Preview != null)
+        {
+            DrawItem(dc, Preview); // a spotlight being drawn joined the others' group above (drawn by its first one)
+        }
     }
 
     /// <summary>Canvas-aligned union of the actual turned members' bounds.</summary>

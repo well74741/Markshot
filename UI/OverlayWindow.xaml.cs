@@ -90,8 +90,10 @@ public partial class OverlayWindow : Window
     private Color _color = Color.FromRgb(0xFF, 0x33, 0x00);
     private PenEyedropper? _eyedropperInstance;
 
-    /// <summary>吸色 with the pen: reads the screen as it is shown (translation included).</summary>
-    private PenEyedropper _eyedropper => _eyedropperInstance ??= new PenEyedropper(Editor, point => PenEyedropper.Sample(EffectiveScreen, point));
+    private PenEyedropper _eyedropper => _eyedropperInstance ??= new PenEyedropper(Editor, SamplePenCanvas);
+
+    private Color? SamplePenCanvas(Point point) => PenEyedropper.SampleCanvas(Editor, point, _screen,
+        overlay: SelectionDragging ? null : VisibleTranslation(), overlayArea: _translatedRect);
     private double _thickness = 3;
     private bool _fill;
     private double _corner;

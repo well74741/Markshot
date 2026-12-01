@@ -178,9 +178,6 @@ public partial class PinWindow
 
     private PenEyedropper _eyedropper = null!;
 
-    /// <summary>What 吸色 reads: the picture as shown (the editor: its pictures on the canvas).</summary>
-    private protected virtual BitmapSource EyedropSource => _baseImage;
-
     /// <summary>What a mosaic blurs: the picture under the annotations (the editor: its picture elements).</summary>
     private protected virtual BitmapSource MosaicSource => _baseImage;
 
@@ -1091,7 +1088,10 @@ public partial class PinWindow
 
     private Point ToPixels(Point dip) => new(dip.X / _zoom, dip.Y / _zoom);
 
-    private void Input_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private protected bool IsDrawingToolActive => _editMode && InputLayer.IsHitTestVisible && !_textEditor.IsActive &&
+        _tool is not (AnnotationTool.None or AnnotationTool.Select or AnnotationTool.Text or AnnotationTool.Watermark);
+
+    private protected void Input_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         var point = ToPixels(e.GetPosition(InputLayer));
         // Every drag measures from this press (a move used the press that drew the element: it jumped by that much).
@@ -1245,6 +1245,13 @@ public partial class PinWindow
             return;
         }
 
+        BeginDrawingAt(point);
+        InputLayer.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void BeginDrawingAt(Point point)
+    {
         if (_tool == AnnotationTool.Cutout)
         {
             // 抠除: the hole is an element of its own, there (and cut) while it is drawn.
@@ -1258,8 +1265,6 @@ public partial class PinWindow
             _erasing = true;
             UpdateUndoButtons();
             Editor.InvalidateVisual();
-            InputLayer.CaptureMouse();
-            e.Handled = true;
             return;
         }
 
@@ -1275,17 +1280,13 @@ public partial class PinWindow
             Editor.LiveEraserStrength = Toolbar.EraserOpacity;
             Editor.LiveEraserSoftness = Toolbar.EraserSoftness;
             Editor.InvalidateVisual();
-            InputLayer.CaptureMouse();
-            e.Handled = true;
             return;
         }
 
         StartAnnotation(point);
-        InputLayer.CaptureMouse();
-        e.Handled = true;
     }
 
-    private void Input_MouseMove(object sender, MouseEventArgs e)
+    private protected void Input_MouseMove(object sender, MouseEventArgs e)
     {
         var point = ToPixels(e.GetPosition(InputLayer));
         if (_eyedropper.Update(_tool, point, _gesture != null))
@@ -1512,10 +1513,15 @@ public partial class PinWindow
 
     private void Input_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (EndTextPress(ToPixels(e.GetPosition(InputLayer)), selectAll: false))
+        var point = ToPixels(e.GetPosition(InputLayer));
+        if (EndTextPress(point, selectAll: false))
         {
             return;
         }
+
+        // A quick drag from the margin may reach the image only at button-up.
+        if (IsEditor && _gesture is { } drawing && point != drawing.LastPointer)
+            drawing.Move(point, IsShiftDown, IsCtrlDown, CreationGesture.AltHeld);
 
         InputLayer.ReleaseMouseCapture();
         _dragRotate = false;

@@ -191,7 +191,7 @@ public partial class PinWindow : Window
             };
         }
 
-        _eyedropper = new PenEyedropper(Editor, point => PenEyedropper.Sample(EyedropSource, point));
+        _eyedropper = new PenEyedropper(Editor, point => PenEyedropper.SampleCanvas(Editor, point, _baseImage, Img.Opacity));
 
         Motion.PopOnShow(Toolbar, fromAbove: true, duration: Motion.Bar);
         Motion.FadeOnShow(PinStatus);
