@@ -7,7 +7,7 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
-        ("0.8.84", new[]
+        ("0.8.85", new[]
         {
             "悬浮图标新增「快捷方式」：悬停时从图标正上方展开，空间不足则向下；两行设置各有一个总开关",
             "「快捷方式」横排 10 槽，从资源管理器拖入文件；单击图标显示或隐藏，长按排序，右键移除。两个菜单的总开关即时预览，点保存才保留",

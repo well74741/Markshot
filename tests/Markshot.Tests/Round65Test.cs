@@ -66,8 +66,10 @@ static class Round65Test
         {
             var code = Source("UI/FloatButtonWindow.cs");
             var move = code[code.IndexOf("private void OnMainMove", StringComparison.Ordinal)..code.IndexOf("private void OnMainUp", StringComparison.Ordinal)];
-            Check(move.Contains("Collapse(animate: false);") && move.Contains("PrepareDragPosition();") && move.Contains("_pressScale.ScaleX = _pressScale.ScaleY = PressedScale"),
-                "dragged: the row folds first and nothing animates while the window moves (no frame on its path)");
+            // The panels fold in parallel with movement now. quicktray exercises both real folding surfaces;
+            // round79 checks that the first drag frame is queued without waiting and the icon does not relayout.
+            Check(move.Contains("Collapse(animate: true);") && move.Contains("PrepareDragPosition();") && move.Contains("_pressScale.ScaleX = _pressScale.ScaleY = PressedScale"),
+                "dragged: reuse the menu fold while keeping the icon at its pressed scale");
 
             var config = new AppConfig { FloatActionHidden = "" };
             var button = new FloatButtonWindow(config, _ => { }, () => { }, () => { }) { FullscreenOverride = () => false };
