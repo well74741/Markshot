@@ -828,7 +828,7 @@
                         <StackPanel>
                             <TextBlock Text="悬浮按钮" Style="{StaticResource CardTitle}" />
                             <CheckBox x:Name="FloatEnabledCheck" Margin="84,0,0,0" Foreground="{DynamicResource T_FFD8D8D8}" FontSize="12"
-                                      Content="显示悬浮按钮（点击行为可自定义，悬停展开更多）" Click="FloatEnabled_Click" />
+                                      Content="显示悬浮按钮" Click="FloatEnabled_Click" />
                             <CheckBox x:Name="FloatFullscreenCheck" Margin="84,8,0,0" Foreground="{DynamicResource T_FFD8D8D8}" FontSize="12"
                                       Content="全屏程序（视频、游戏等）在前面时自动隐藏" Click="FloatFullscreen_Click" />
                             <CheckBox x:Name="FloatCaptureHideCheck" Margin="84,8,0,0" Foreground="{DynamicResource T_FFD8D8D8}" FontSize="12"
@@ -837,6 +837,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="84" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
@@ -844,8 +845,12 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="12" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="14" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <TextBlock Text="浮窗按钮" Style="{StaticResource RowLabel}" />
+                                <TextBlock Text="悬浮按钮" Style="{StaticResource RowLabel}" />
                                 <Border Grid.Column="1" Background="{DynamicResource T_FF1B1B1B}" CornerRadius="7" Padding="5,3" HorizontalAlignment="Left">
                                     <Grid>
                                         <!-- 点击行为: the coloured plate under the chosen button; slides with the knob below. -->
@@ -855,13 +860,16 @@
                                         <StackPanel x:Name="FloatActionsRow" Orientation="Horizontal" />
                                     </Grid>
                                 </Border>
+                                <ToggleButton Grid.Column="2" x:Name="FloatMenuSwitch" Style="{StaticResource Switch}"
+                                              Width="36" Margin="6,0,0,0" VerticalAlignment="Center"
+                                              AutomationProperties.Name="显示悬浮按钮菜单" ToolTip="显示或隐藏悬浮按钮的悬停菜单" />
                                 <!-- 点击行为: a slider under the row; its knob snaps under a button, that button is what a click does. -->
                                 <TextBlock Grid.Row="2" Text="点击行为" Style="{StaticResource RowLabel}" />
                                 <Canvas Grid.Row="2" Grid.Column="1" x:Name="FloatClickTrack" Height="18" HorizontalAlignment="Left" Margin="5,0,0,0"
                                         Background="Transparent" Cursor="Hand" ToolTip="左右拖动，对准哪个按钮，单击悬浮按钮就执行哪个功能"
                                         MouseLeftButtonDown="FloatClick_MouseDown" MouseMove="FloatClick_MouseMove" MouseLeftButtonUp="FloatClick_MouseUp" />
                                 <TextBlock Grid.Row="4" Text="图标" Style="{StaticResource RowLabel}" VerticalAlignment="Top" Margin="0,4,0,0" />
-                                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
+                                <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
                                     <!-- Preview: drop a picture here, or Ctrl+V a copied one. -->
                                     <Border x:Name="FloatIconPreview" Width="76" Height="76" CornerRadius="8" AllowDrop="True" Focusable="True"
                                             Background="{DynamicResource T_FF1B1B1B}" BorderBrush="{DynamicResource T_33FFFFFF}" BorderThickness="1"
@@ -892,9 +900,24 @@
                                         </DockPanel>
                                     </StackPanel>
                                 </StackPanel>
+                                <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                           Text="按钮单击显示 / 隐藏，长按排序；图标支持图片和动图，可拖入或 Ctrl+V。" />
+                                <TextBlock Grid.Row="7" Text="快捷方式" Style="{StaticResource RowLabel}" />
+                                <Border Grid.Row="7" Grid.Column="1" Background="{DynamicResource T_FF1B1B1B}" CornerRadius="7" Padding="5,3"
+                                        HorizontalAlignment="Left" AllowDrop="True"
+                                        DragEnter="QuickTray_DragOver" DragOver="QuickTray_DragOver" Drop="QuickTray_Drop">
+                                    <StackPanel Orientation="Horizontal">
+                                        <!-- A dragged item must paint above the empty slots in the sibling panel. -->
+                                        <StackPanel x:Name="QuickTrayOccupiedSlots" Orientation="Horizontal" Panel.ZIndex="1" />
+                                        <StackPanel x:Name="QuickTrayEmptySlots" Orientation="Horizontal" IsEnabled="False" IsHitTestVisible="False" />
+                                    </StackPanel>
+                                </Border>
+                                <ToggleButton Grid.Row="7" Grid.Column="2" x:Name="QuickTraySwitch" Style="{StaticResource Switch}"
+                                              Width="36" Margin="6,0,0,0" VerticalAlignment="Center"
+                                              AutomationProperties.Name="显示快捷方式" ToolTip="显示或隐藏快捷方式菜单" />
+                                <TextBlock Grid.Row="8" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                           Text="拖入程序、文件夹、快捷方式或批处理。单击显示 / 隐藏，长按排序，右键移除。" />
                             </Grid>
-                            <TextBlock Style="{StaticResource Hint}" Margin="84,8,0,0" TextWrapping="Wrap"
-                                       Text="按钮单击显示 / 隐藏，长按排序；图标支持图片和动图，可拖入或 Ctrl+V。" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

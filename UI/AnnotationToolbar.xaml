@@ -110,14 +110,14 @@
                     <Button x:Name="ClearCaptureButton" Style="{StaticResource IconToolButton}" Click="Clear_Click" Tag="Clear" ToolTip="清空批注（可撤销）" IsEnabled="False">
                         <Border Style="{StaticResource IconTrashMask}" />
                     </Button>
+                    <Button Style="{StaticResource IconToolButton}" Click="Copy_Click" Tag="Copy" ToolTip="复制 (Enter)">
+                        <Border Style="{StaticResource IconCopyMask}" />
+                    </Button>
                     <Button Style="{StaticResource IconToolButton}" Click="Pin_Click" Tag="Pin" ToolTip="贴图 (F3)" Foreground="{StaticResource Accent}">
                         <Border Style="{StaticResource IconPinMask}" />
                     </Button>
                     <Button Style="{StaticResource IconToolButton}" Click="Save_Click" Tag="Save" ToolTip="保存 (Ctrl+S)">
                         <Border Style="{StaticResource IconSaveMask}" />
-                    </Button>
-                    <Button Style="{StaticResource IconToolButton}" Click="Copy_Click" Tag="Copy" ToolTip="复制 (Enter)">
-                        <Border Style="{StaticResource IconCopyMask}" />
                     </Button>
                     <ToggleButton x:Name="TranslateToggle" Style="{StaticResource IconToolToggle}"
                                   Click="TranslateToggle_Click" Tag="Translate"

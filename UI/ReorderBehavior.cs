@@ -5,9 +5,8 @@ using System.Windows.Threading;
 namespace Markshot.UI;
 
 /// <summary>
-/// Long-press-and-drag reordering for a horizontal row of buttons (the annotation bar and the
-/// settings preview of it). Holding an item for a moment picks it up — it wiggles — and dragging
-/// it left / right slides the neighbours aside to make room; releasing drops it there. A short
+/// Long-press-and-drag reordering for a row or column. Holding an item for a moment picks it up —
+/// it wiggles — and dragging it along the panel slides its neighbours aside. A short
 /// click stays a normal click. Children must carry their key in <c>Tag</c>.
 /// </summary>
 public sealed class ReorderBehavior
@@ -22,13 +21,15 @@ public sealed class ReorderBehavior
     private FrameworkElement? _pressed;
     private Point _pressPoint;
     private bool _dragging;
-    private List<(FrameworkElement Item, double Left, double Width)> _slots = new();
+    private List<(FrameworkElement Item, double Start, double Length)> _slots = new();
     private int _from;
     private int _target;
+    private readonly bool _vertical;
 
-    public ReorderBehavior(Panel panel)
+    public ReorderBehavior(Panel panel, bool vertical = false)
     {
         _panel = panel;
+        _vertical = vertical;
         _hold.Tick += (_, _) => BeginDrag();
         panel.PreviewMouseLeftButtonDown += OnDown;
         panel.PreviewMouseMove += OnMove;
@@ -51,10 +52,23 @@ public sealed class ReorderBehavior
     public bool JustDragged { get; private set; }
 
     public bool IsDragging => _dragging;
+    internal event Action? DragEnded;
+
+    internal void Cancel()
+    {
+        _hold.Stop();
+        _pressed = null;
+        EndDrag(commit: false);
+    }
+
+    private DependencyProperty OffsetProperty => _vertical ? TranslateTransform.YProperty : TranslateTransform.XProperty;
+    private double Along(Point point) => _vertical ? point.Y : point.X;
+    private double Length(FrameworkElement item) => _vertical ? item.ActualHeight : item.ActualWidth;
 
     private void OnDown(object sender, MouseButtonEventArgs e)
     {
         JustDragged = false;
+        _hold.Stop();
         _pressed = ItemAt(e.OriginalSource as DependencyObject);
         if (_pressed == null)
         {
@@ -62,7 +76,6 @@ public sealed class ReorderBehavior
         }
 
         _pressPoint = e.GetPosition(_panel);
-        _hold.Stop();
         _hold.Start();
     }
 
@@ -87,16 +100,21 @@ public sealed class ReorderBehavior
             return;
         }
 
-        var dx = point.X - _pressPoint.X;
+        MoveDrag(point);
+    }
+
+    private void MoveDrag(Point point)
+    {
+        var offset = Along(point) - Along(_pressPoint);
         var dragged = _slots[_from];
-        Translate(dragged.Item).X = dx;
-        var center = dragged.Left + dragged.Width / 2 + dx;
+        Translate(dragged.Item).SetValue(OffsetProperty, offset);
+        var center = dragged.Start + dragged.Length / 2 + offset;
 
         // Where it would land among the other visible items.
         var target = _from;
         for (var i = 0; i < _slots.Count; i++)
         {
-            var slotCenter = _slots[i].Left + _slots[i].Width / 2;
+            var slotCenter = _slots[i].Start + _slots[i].Length / 2;
             if (i < _from && center < slotCenter)
             {
                 target = Math.Min(target, i);
@@ -120,10 +138,11 @@ public sealed class ReorderBehavior
                 continue;
             }
 
-            var shift = i > _from && i <= target ? -dragged.Width
-                : i < _from && i >= target ? dragged.Width
+            var shift = i > _from && i <= target ? -dragged.Length
+                : i < _from && i >= target ? dragged.Length
                 : 0;
-            Motion.SlideX(Translate(_slots[i].Item), shift, Motion.Fast);
+            Translate(_slots[i].Item).BeginAnimation(OffsetProperty,
+                new DoubleAnimation(shift, Motion.Fast) { EasingFunction = Motion.Ease });
         }
     }
 
@@ -148,8 +167,8 @@ public sealed class ReorderBehavior
         }
 
         _slots = _panel.Children.OfType<FrameworkElement>()
-            .Where(child => child.Visibility == Visibility.Visible && child.ActualWidth > 0)
-            .Select(child => (child, child.TranslatePoint(new Point(0, 0), _panel).X, child.ActualWidth))
+            .Where(child => child.Visibility == Visibility.Visible && Length(child) > 0)
+            .Select(child => (child, Along(child.TranslatePoint(new Point(0, 0), _panel)), Length(child)))
             .ToList();
         _from = _slots.FindIndex(slot => ReferenceEquals(slot.Item, _pressed));
         if (_from < 0)
@@ -160,7 +179,13 @@ public sealed class ReorderBehavior
         _target = _from;
         var item = _pressed;
         _dragging = true; // before the capture: taking it raises a mouse move
-        _panel.CaptureMouse(); // the button loses its press: no click on release
+        if (!_panel.CaptureMouse()) // the button loses its press: no click on release
+        {
+            _dragging = false;
+            _pressed = null;
+            return;
+        }
+
         Panel.SetZIndex(item, 10);
         Wiggle(item, true);
     }
@@ -173,6 +198,7 @@ public sealed class ReorderBehavior
         }
 
         _dragging = false;
+        _pressed = null;
         JustDragged = true;
         var dragged = _slots[_from].Item;
         Wiggle(dragged, false);
@@ -180,8 +206,8 @@ public sealed class ReorderBehavior
         foreach (var (item, _, _) in _slots)
         {
             var translate = Translate(item);
-            translate.BeginAnimation(TranslateTransform.XProperty, null);
-            translate.X = 0;
+            translate.BeginAnimation(OffsetProperty, null);
+            translate.SetValue(OffsetProperty, 0d);
         }
 
         if (_panel.IsMouseCaptured)
@@ -199,6 +225,8 @@ public sealed class ReorderBehavior
             children.Insert(_target > _from ? index + 1 : index, dragged);
             Reordered?.Invoke(children.OfType<FrameworkElement>().Select(child => child.Tag as string ?? "").ToList());
         }
+
+        DragEnded?.Invoke();
     }
 
     private FrameworkElement? ItemAt(DependencyObject? source)

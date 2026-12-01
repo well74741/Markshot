@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -18,7 +19,7 @@ public sealed class FloatButtonWindow : Window
     public const double BaseSize = 46;
 
     private double MainSize => BaseSize * Math.Clamp(_config.FloatIconSize, 1, 2);
-    private const double Gap = 8;
+    internal const double Gap = 8;
 
     public static readonly string[] Actions = { "Capture", "Record", "Ocr", "Editor", "History", "AddPin", "TogglePins" };
 
@@ -69,17 +70,60 @@ public sealed class FloatButtonWindow : Window
     /// The tip above the row (below it when the button is near the top of the screen), clear of the buttons — at the
     /// pointer it lay over the next ones.
     /// </summary>
-    private void PlaceTip(FrameworkElement element)
+    private void PlaceTip(FrameworkElement element, bool inQuickTray = false)
     {
-        ToolTipService.SetPlacement(element, System.Windows.Controls.Primitives.PlacementMode.Top);
+        ToolTipService.SetPlacement(element, PlacementMode.Top);
         ToolTipService.SetVerticalOffset(element, -6);
-        element.ToolTipOpening += (_, _) =>
+        element.ToolTipOpening += (_, e) =>
         {
-            var work = Forms.Screen.FromPoint(new System.Drawing.Point((int)_centerX, (int)_centerY)).WorkingArea;
+            if (inQuickTray && _quickTray?.IsOpen != true)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            var work = WorkingArea(MainPixelBounds());
             var high = _centerY - work.Top < work.Height * 0.25;
-            ToolTipService.SetPlacement(element, high ? System.Windows.Controls.Primitives.PlacementMode.Bottom : System.Windows.Controls.Primitives.PlacementMode.Top);
-            ToolTipService.SetVerticalOffset(element, high ? 6 : -6);
+            var preferred = high ? PlacementMode.Bottom : PlacementMode.Top;
+            if (_quickTray is { IsOpen: true } tray && element.IsVisible && PresentationSource.FromVisual(element) != null)
+            {
+                var center = element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+                var dpi = VisualTreeHelper.GetDpi(element);
+                var label = new TextBlock { Text = element.ToolTip as string, FontSize = 12, FontFamily = FontFamily };
+                label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                preferred = TipSide(center, element.RenderSize, label.DesiredSize, dpi, work, tray.FaceBounds, inQuickTray, preferred);
+            }
+
+            ToolTipService.SetPlacement(element, preferred);
+            ToolTipService.SetVerticalOffset(element, preferred == PlacementMode.Top ? -6 : preferred == PlacementMode.Bottom ? 6 : 0);
+            ToolTipService.SetHorizontalOffset(element, preferred == PlacementMode.Left ? -6 : preferred == PlacementMode.Right ? 6 : 0);
         };
+    }
+
+    private PlacementMode TipSide(Point center, Size target, Size text, DpiScale dpi, Rect work, Rect tray,
+        bool vertical, PlacementMode preferred)
+    {
+        var width = (text.Width + 16) * UiScale.Factor * dpi.DpiScaleX;
+        var height = (text.Height + 10) * UiScale.Factor * dpi.DpiScaleY;
+        var dx = (target.Width / 2 + 6) * dpi.DpiScaleX;
+        var dy = (target.Height / 2 + 6) * dpi.DpiScaleY;
+        var left = new Rect((vertical ? tray.Left - 6 * dpi.DpiScaleX : center.X - dx) - width, center.Y - height / 2, width, height);
+        var right = new Rect(vertical ? tray.Right + 6 * dpi.DpiScaleX : center.X + dx, center.Y - height / 2, width, height);
+        if (vertical)
+        {
+            // A vertical row uses its sides, not the space occupied by the button above or below.
+            if (_panelLeft) return work.Contains(right) ? PlacementMode.Right : PlacementMode.Left;
+            return work.Contains(left) ? PlacementMode.Left : PlacementMode.Right;
+        }
+
+        var top = new Rect(center.X - width / 2, center.Y - dy - height, width, height);
+        var bottom = new Rect(center.X - width / 2, center.Y + dy, width, height);
+        bool Fits(Rect r) => work.Contains(r) && !r.IntersectsWith(tray);
+        if (Fits(preferred == PlacementMode.Top ? top : bottom)) return preferred;
+        if (Fits(preferred == PlacementMode.Top ? bottom : top)) return preferred == PlacementMode.Top ? PlacementMode.Bottom : PlacementMode.Top;
+        if (Fits(left)) return PlacementMode.Left;
+        if (Fits(right)) return PlacementMode.Right;
+        return preferred;
     }
 
     /// <summary>
@@ -87,12 +131,12 @@ public sealed class FloatButtonWindow : Window
     /// </summary>
     private void KeepOnTop()
     {
-        if (!IsVisible || _cloaked || _pressed || _moving || _reorder.IsDragging || _handle == IntPtr.Zero || ContextMenu is { IsOpen: true })
+        if (!IsVisible || _cloaked || _pressed || _moving || Reordering || _handle == IntPtr.Zero || ContextMenu is { IsOpen: true })
         {
             return;
         }
 
-        Native.SetWindowPos(_handle, Native.HWND_TOPMOST, 0, 0, 0, 0, 0x0001 /* NOSIZE */ | 0x0002 /* NOMOVE */ | Native.SWP_NOACTIVATE);
+        Native.SetWindowPos(_handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
     }
 
     private readonly DispatcherTimer _topTimer = new() { Interval = TimeSpan.FromSeconds(3) }; // (a fallback: popups are caught as they show)
@@ -182,6 +226,16 @@ public sealed class FloatButtonWindow : Window
     private double _centerY;
     private bool _panelLeft;
     private bool _expanded;
+    private bool _keepSideDuringDragFold;
+    private FloatQuickTrayWindow? _quickTray;
+    private List<QuickTrayEntry> _quickTrayEntries = new();
+    private bool _menuEnabled;
+    private bool _trayEnabled;
+    private DispatcherOperation? _hoverCheck;
+    private bool _checkingMouseHandoff;
+    private (double Size, string Color, double Opacity)? _shadowPreview;
+    internal event Action<IReadOnlyList<string>>? QuickTrayReordered;
+    private bool Reordering => _reorder.IsDragging || _quickTray?.IsDragging == true;
     private bool _suspended;
     private bool _fullscreenHidden;
     private bool _cloaked; // kept shown but taken out of the screen's picture (a capture): no hide / show, no old frame
@@ -241,7 +295,7 @@ public sealed class FloatButtonWindow : Window
         _main = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), // the whole round area takes the mouse
-            Child = new Grid { Children = { _icon, _thumb }, ClipToBounds = true },
+            Child = new Grid { Children = { _icon, new Grid { Children = { _thumb }, ClipToBounds = true, IsHitTestVisible = false } } },
             Cursor = Cursors.Hand,
             ToolTip = "单击截图 · 拖动移动 · 右键更多", // (the click's action: see ApplyLook)
             RenderTransformOrigin = new Point(0.5, 0.5),
@@ -265,23 +319,9 @@ public sealed class FloatButtonWindow : Window
         };
 
         _items = new StackPanel { Orientation = Orientation.Horizontal };
-        // The annotation bar's plate: same colour, corners, padding and the narrow inner shade; its buttons are the
-        // bar's IconToolButton (30 DIP, 18 DIP icons, the same hover).
-        var shade = new Border
-        {
-            CornerRadius = new CornerRadius(9),
-            BorderThickness = new Thickness(3),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0, 0, 0)),
-            Effect = new BlurEffect { Radius = 4, KernelType = KernelType.Gaussian },
-            IsHitTestVisible = false
-        };
-        var shadeClip = new Grid { IsHitTestVisible = false, Children = { shade } };
-        shadeClip.SizeChanged += (_, _) => shadeClip.Clip = new RectangleGeometry(new Rect(0, 0, shadeClip.ActualWidth, shadeClip.ActualHeight), 9, 9);
-        var face = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(5, 3, 5, 3), Child = _items };
-        face.SetResourceReference(Border.BackgroundProperty, Theme.Key(0xFF1E1E1E));
         _plate = new Border
         {
-            Child = new Grid { Children = { face, shadeClip } },
+            Child = PlateFace(_items, vertical: false),
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Hidden, // keeps its room: the window does not change size when it opens
             RenderTransform = _plateScale
@@ -306,31 +346,14 @@ public sealed class FloatButtonWindow : Window
             OrderChanged?.Invoke(); // the settings' row follows
         };
 
+        RefreshQuickTray();
         BuildItems();
         ApplyLook();
 
-        _main.MouseEnter += (_, _) =>
-        {
-            if (!_pressed && !_hoverBlocked)
-            {
-                Expand();
-            }
-        };
-        _main.MouseLeave += (_, _) =>
-        {
-            if (!_expanded)
-            {
-                _hoverBlocked = false;
-            }
-        };
-        _row.MouseLeave += (_, _) =>
-        {
-            _hoverBlocked = false;
-            if (!_reorder.IsDragging && !_pressed)
-            {
-                Collapse(animate: true);
-            }
-        };
+        _main.MouseEnter += (_, _) => ExpandOnHover();
+        _main.MouseLeave += (_, _) => QueueHoverCheck();
+        _row.MouseLeave += (_, _) => QueueHoverCheck();
+        _reorder.DragEnded += QueueHoverCheck;
         _main.MouseLeftButtonDown += OnMainDown;
         _main.MouseMove += OnMainMove;
         _main.MouseLeftButtonUp += OnMainUp;
@@ -389,6 +412,12 @@ public sealed class FloatButtonWindow : Window
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             UiScale.Changed -= OnUiScaleChanged;
             _fullscreenWatch.Stop();
+            WatchMouseHandoff(false);
+            _hoverCheck?.Abort();
+            _quickTray?.Dispose();
+            _quickTray = null;
+            _hoverCheck?.Abort(); // disposal can raise MouseLeave or release drag capture
+            _handle = IntPtr.Zero;
             if (_moveQueued) CompositionTarget.Rendering -= ApplyPendingMove;
             _moveQueued = false;
             _pendingMove = null;
@@ -478,9 +507,90 @@ public sealed class FloatButtonWindow : Window
         _ => "IconEditMask"
     };
 
+    /// <summary>The two hover panes use the same plate and icon-button style, rotated for the vertical tray.</summary>
+    internal static Grid PlateFace(Panel items, bool vertical)
+    {
+        var shade = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(3),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0, 0, 0)),
+            Effect = new BlurEffect { Radius = 4, KernelType = KernelType.Gaussian },
+            IsHitTestVisible = false
+        };
+        var shadeClip = new Grid { IsHitTestVisible = false, Children = { shade } };
+        shadeClip.SizeChanged += (_, _) => shadeClip.Clip = new RectangleGeometry(new Rect(0, 0, shadeClip.ActualWidth, shadeClip.ActualHeight), 9, 9);
+        var face = new Border { CornerRadius = new CornerRadius(9), Padding = vertical ? new Thickness(3, 5, 3, 5) : new Thickness(5, 3, 5, 3), Child = items };
+        face.SetResourceReference(Border.BackgroundProperty, Theme.Key(0xFF1E1E1E));
+        return new Grid { Children = { face, shadeClip } };
+    }
+
+    internal void RefreshQuickTray()
+    {
+        var entries = QuickTray.Normalize(_config.QuickTrayEntries);
+        var entriesChanged = !_quickTrayEntries.SequenceEqual(entries);
+        if (entriesChanged) _quickTrayEntries = entries;
+        ApplyMenuVisibility(_config.FloatMenuEnabled, _config.QuickTrayEnabled, entriesChanged);
+    }
+
+    // Settings preview applies only to this window. Other actions can save the config at any time,
+    // so never put the preview values into the shared AppConfig before the user saves settings.
+    internal void PreviewMenuVisibility(bool horizontal, bool shortcuts) => ApplyMenuVisibility(horizontal, shortcuts, entriesChanged: false);
+
+    private void ApplyMenuVisibility(bool horizontal, bool shortcuts, bool entriesChanged)
+    {
+        if (_menuEnabled == horizontal && _trayEnabled == shortcuts && !entriesChanged) return;
+        var hideHorizontal = _menuEnabled && !horizontal;
+        _menuEnabled = horizontal;
+        _trayEnabled = shortcuts;
+        if (hideHorizontal) CollapseHorizontal(animate: false);
+
+        if (!shortcuts || !_quickTrayEntries.Any(entry => entry.Enabled))
+        {
+            _quickTray?.Dispose();
+            _quickTray = null;
+        }
+        else if (_quickTray == null)
+        {
+            _quickTray = new FloatQuickTrayWindow(QueueHoverCheck, element => PlaceTip(element, inQuickTray: true), RunShortcut);
+            _quickTray.Reordered += order =>
+            {
+                _quickTrayEntries = QuickTray.Reorder(_quickTrayEntries, order);
+                QuickTrayReordered?.Invoke(order);
+            };
+            _quickTray.SetEntries(_quickTrayEntries);
+            ApplyShadow();
+        }
+        else if (entriesChanged)
+        {
+            _quickTray.Close(animate: false);
+            _quickTray.SetEntries(_quickTrayEntries);
+        }
+
+        if (_main.IsMouseOver) ExpandOnHover();
+    }
+
+    private void RunShortcut(string path)
+    {
+        Collapse();
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                if (QuickTray.Open(path)) return;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                Log.Info("打开快捷方式失败：" + ex.Message);
+            }
+            ThemedMessage.Show(null, "快捷方式", "无法打开这个快捷方式，请检查文件或文件夹是否仍然存在。", "确定");
+        }, DispatcherPriority.Background);
+    }
+
     /// <summary>The row's buttons from the settings (order, the hidden ones out).</summary>
     public void BuildItems()
     {
+        _reorder.Cancel();
         _items.Children.Clear();
         var hidden = ToolbarCatalog.Set(_config.FloatActionHidden);
         foreach (var key in ToolbarCatalog.Order(_config.FloatActionOrder, Actions))
@@ -518,17 +628,8 @@ public sealed class FloatButtonWindow : Window
         _main.Width = MainSize;
         _main.Height = MainSize;
         _main.CornerRadius = new CornerRadius(MainSize / 2);
-        var opacity = Math.Clamp(_config.FloatIconOpacity, 0.2, 1);
-        _icon.Opacity = opacity;
-        var size = Math.Clamp(_config.PinShadowSize, 0, 40);
-        var shadowOpacity = Math.Clamp(_config.PinShadowOpacity, 0, 1) * opacity;
-        var color = ParseColor(_config.PinShadowColor);
-        Effect? Shadow() => size >= 0.5 && shadowOpacity >= 0.01
-            ? new DropShadowEffect { BlurRadius = size, ShadowDepth = 0, Color = color, Opacity = shadowOpacity, RenderingBias = RenderingBias.Quality }
-            : null;
-        _icon.Effect = Shadow();
-        _plate.Effect = Shadow();
-        _root.Margin = new Thickness(Math.Max(8, size + 4));
+        _icon.Opacity = Math.Clamp(_config.FloatIconOpacity, 0.2, 1);
+        ApplyShadow();
         if (_row.Children.Count == 0)
         {
             Arrange(_panelLeft);
@@ -538,6 +639,29 @@ public sealed class FloatButtonWindow : Window
         {
             Place(); // now: the size and the place change together (no frame at the old place)
         }
+    }
+
+    internal void PreviewShadow((double Size, string Color, double Opacity)? shadow)
+    {
+        _shadowPreview = shadow;
+        ApplyShadow();
+        if (IsLoaded && !_moving && !Reordering) Place();
+    }
+
+    private void ApplyShadow()
+    {
+        var (radius, text, alpha) = _shadowPreview ?? (_config.PinShadowSize, _config.PinShadowColor, _config.PinShadowOpacity);
+        var size = Math.Clamp(radius, 0, 40);
+        var shadowOpacity = Math.Clamp(alpha, 0, 1) * Math.Clamp(_config.FloatIconOpacity, 0.2, 1);
+        DropShadowEffect? shadow = size >= 0.5 && shadowOpacity >= 0.01
+            ? new DropShadowEffect { BlurRadius = size, ShadowDepth = 0, Color = ParseColor(text), Opacity = shadowOpacity, RenderingBias = RenderingBias.Quality }
+            : null;
+        shadow?.Freeze();
+        _icon.Effect = shadow;
+        _plate.Effect = shadow;
+        var margin = Math.Max(8, size + 4);
+        _quickTray?.SetShadow(shadow, margin);
+        _root.Margin = new Thickness(margin);
     }
 
     private static Color ParseColor(string? text)
@@ -576,33 +700,103 @@ public sealed class FloatButtonWindow : Window
         }
     }
 
+    // Both plates are one hover group. A leave from either HWND is evaluated once after input routing,
+    // so crossing the small gap between them does not begin an early collapse.
+    private void QueueHoverCheck()
+    {
+        if (_hoverCheck?.Status == DispatcherOperationStatus.Pending) return;
+        _hoverCheck = Dispatcher.BeginInvoke(() => CheckHover(_row.IsMouseOver, _main.IsMouseOver, Pointer()), DispatcherPriority.Input);
+    }
+
+    private void CheckHover(bool overRow, bool overMain, Native.POINT pointer)
+    {
+        if (!overMain) _hoverBlocked = false;
+        if (overRow || _pressed || Reordering)
+        {
+            WatchMouseHandoff(false);
+        }
+        else if (_quickTray is { } tray && tray.Contains(pointer))
+        {
+            // The new layered window may not have drawn its hit surface yet. If the pointer passes through
+            // before it ever receives an Enter, we still have to see the exit; no separate hover delay.
+            WatchMouseHandoff(!tray.IsMouseOver);
+        }
+        else
+        {
+            Collapse(animate: true);
+        }
+    }
+
+    private void WatchMouseHandoff(bool watch)
+    {
+        if (_checkingMouseHandoff == watch) return;
+        _checkingMouseHandoff = watch;
+        if (watch) CompositionTarget.Rendering += CheckMouseHandoff;
+        else CompositionTarget.Rendering -= CheckMouseHandoff;
+    }
+
+    private void CheckMouseHandoff(object? sender, EventArgs e) => CheckHover(_row.IsMouseOver, _main.IsMouseOver, Pointer());
+
+    private void ExpandOnHover()
+    {
+        if (!_pressed && !_hoverBlocked && !_suspended && !_fullscreenHidden && !_fadingOut)
+            Expand();
+    }
+
     private void Expand()
     {
-        if (_expanded || ShownActions.Count == 0)
+        if (_menuEnabled && !_expanded && ShownActions.Count > 0)
         {
-            return;
+            if (_keepSideDuringDragFold) FinishHorizontalFold(); // a new hover can interrupt the fold after release
+            _expanded = true;
+            RefreshPinsButton();
+            _plate.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)); // the gap to the button keeps the mouse too
+            _plate.Visibility = Visibility.Visible;
+            AnimatePlate(_plate, _plateScale, vertical: false, opening: true);
         }
 
-        _expanded = true;
-        RefreshPinsButton();
-        _plate.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)); // the gap to the button keeps the mouse too
-        _plate.Visibility = Visibility.Visible;
-        var duration = new Duration(TimeSpan.FromMilliseconds(90));
-        _plateScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.4, 1, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        _plate.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration));
+        if (_quickTray is { IsOpen: false }) PlaceQuickTray();
+    }
+
+    internal Rect MainPixelBounds()
+    {
+        if (_handle == IntPtr.Zero || PresentationSource.FromVisual(_main) == null || _main.ActualWidth <= 0)
+            return Rect.Empty;
+        // PointToScreen reads the actual HWND at the current DPI, not the last saved mouse position or Left/Top.
+        var center = _main.PointToScreen(new Point(_main.ActualWidth / 2, _main.ActualHeight / 2));
+        var dpi = VisualTreeHelper.GetDpi(_main);
+        var halfWidth = _main.ActualWidth * dpi.DpiScaleX / 2;
+        var halfHeight = _main.ActualHeight * dpi.DpiScaleY / 2;
+        return new Rect(new Point(Math.Round(center.X - halfWidth), Math.Round(center.Y - halfHeight)),
+            new Point(Math.Round(center.X + halfWidth), Math.Round(center.Y + halfHeight)));
+    }
+
+    private Rect WorkingArea(Rect anchor)
+    {
+        var x = anchor.IsEmpty ? _centerX : anchor.Left + anchor.Width / 2;
+        var y = anchor.IsEmpty ? _centerY : anchor.Top + anchor.Height / 2;
+        var work = Forms.Screen.FromPoint(new System.Drawing.Point((int)x, (int)y)).WorkingArea;
+        return new Rect(work.X, work.Y, work.Width, work.Height);
+    }
+
+    private void PlaceQuickTray()
+    {
+        var anchor = MainPixelBounds();
+        _quickTray?.Show(_handle, anchor, WorkingArea(anchor), VisualTreeHelper.GetDpi(_main));
     }
 
     private void Collapse() => Collapse(animate: false);
 
-    /// <summary>The row folds away: at once (a capture is coming), or quickly drawn in (dragged, pointer gone).</summary>
-    private void Collapse(bool animate) => Collapse(animate, FoldMs);
-
-    private void Collapse(bool animate, int milliseconds)
+    private void Collapse(bool animate)
     {
-        if (!_expanded)
-        {
-            return;
-        }
+        WatchMouseHandoff(false);
+        _quickTray?.Close(animate);
+        CollapseHorizontal(animate);
+    }
+
+    private void CollapseHorizontal(bool animate)
+    {
+        if (animate && !_expanded) return;
 
         _expanded = false;
         _plate.Background = null;
@@ -610,22 +804,36 @@ public sealed class FloatButtonWindow : Window
         {
             _plateScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             _plate.BeginAnimation(OpacityProperty, null);
-            _plate.Visibility = Visibility.Hidden; // at once
+            FinishHorizontalFold();
             return;
         }
 
-        var duration = new Duration(TimeSpan.FromMilliseconds(milliseconds));
-        var fold = new DoubleAnimation(0.4, duration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
-        var fade = new DoubleAnimation(0, duration);
-        fade.Completed += (_, _) =>
+        AnimatePlate(_plate, _plateScale, vertical: false, opening: false, completed: () =>
         {
-            if (!_expanded)
-            {
-                _plate.Visibility = Visibility.Hidden;
-            }
-        };
-        _plateScale.BeginAnimation(ScaleTransform.ScaleXProperty, fold);
-        _plate.BeginAnimation(OpacityProperty, fade);
+            if (!_expanded) FinishHorizontalFold();
+        });
+    }
+
+    private void FinishHorizontalFold()
+    {
+        _plate.Visibility = Visibility.Hidden;
+        if (!_keepSideDuringDragFold) return;
+        _keepSideDuringDragFold = false;
+        // A quick release across the screen centre must not flip a still-visible folding row.
+        if (!_moving && PreferredPanelLeft() != _panelLeft) Place();
+    }
+
+    internal static void AnimatePlate(FrameworkElement plate, ScaleTransform scale, bool vertical, bool opening,
+        Action? completed = null, bool fromCurrent = false)
+    {
+        var duration = new Duration(TimeSpan.FromMilliseconds(opening ? 90 : FoldMs));
+        var fresh = opening && !fromCurrent;
+        var size = fresh ? new DoubleAnimation(0.4, 1, duration) : new DoubleAnimation(opening ? 1 : 0.4, duration);
+        size.EasingFunction = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn };
+        var fade = fresh ? new DoubleAnimation(0, 1, duration) : new DoubleAnimation(opening ? 1 : 0, duration);
+        if (completed != null) fade.Completed += (_, _) => completed();
+        scale.BeginAnimation(vertical ? ScaleTransform.ScaleYProperty : ScaleTransform.ScaleXProperty, size);
+        plate.BeginAnimation(OpacityProperty, fade);
     }
 
     /// <summary>Tests: the row is folding away right now.</summary>
@@ -712,8 +920,9 @@ public sealed class FloatButtonWindow : Window
         if (!_moving)
         {
             _moving = true;
-            // No pause waiting for the menu to fold: it is hidden without changing the window's dimensions.
-            Collapse(animate: false);
+            _keepSideDuringDragFold = _plate.Visibility == Visibility.Visible;
+            Collapse(animate: true); // same fold as mouse-leave, in parallel with the first drag frame
+            _quickTray?.AttachFoldToDrag(Center);
             PrepareDragPosition();
             _root.CacheMode = new BitmapCache(); // small icon/shadow texture, only while dragged
             _pressScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
@@ -768,6 +977,7 @@ public sealed class FloatButtonWindow : Window
         var y = Math.Round(_centerY - _dragAnchor.Y * dpi.DpiScaleY);
         Left = x / dpi.DpiScaleX;
         Top = y / dpi.DpiScaleY;
+        _quickTray?.MoveDragFold(Center);
     }
 
     internal bool Dragging => _moving;
@@ -890,6 +1100,12 @@ public sealed class FloatButtonWindow : Window
     private void OnDisplayChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(() => MoveTo(_centerX, _centerY, keepInside: true), DispatcherPriority.Background);
 
+    private bool PreferredPanelLeft()
+    {
+        var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)_centerX, (int)_centerY)).Bounds;
+        return _centerX > screen.Left + screen.Width / 2.0;
+    }
+
     /// <summary>The window around the main button's centre; the row opens towards the middle of the screen.</summary>
     private void Place()
     {
@@ -898,9 +1114,8 @@ public sealed class FloatButtonWindow : Window
             return;
         }
 
-        var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)_centerX, (int)_centerY)).Bounds;
-        var left = _centerX > screen.Left + screen.Width / 2.0;
-        if (left != _panelLeft || _row.Children.Count == 0)
+        var left = PreferredPanelLeft();
+        if (_row.Children.Count == 0 || (!_keepSideDuringDragFold && left != _panelLeft))
         {
             Arrange(left);
         }
@@ -918,7 +1133,9 @@ public sealed class FloatButtonWindow : Window
         Top = y / dpi.DpiScaleY;
         if (!_moving)
         {
-            Native.SetWindowPos(_handle, Native.HWND_TOPMOST, 0, 0, 0, 0, 0x0001 /* NOSIZE */ | 0x0002 /* NOMOVE */ | Native.SWP_NOACTIVATE);
+            Native.SetWindowPos(_handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
+            if (_quickTray?.IsOpen == true) PlaceQuickTray();
+            else _quickTray?.MoveDragFold(Center); // include the final clamped release position
         }
     }
 
@@ -1010,7 +1227,7 @@ public sealed class FloatButtonWindow : Window
 
     public void CheckFullscreen()
     {
-        if (_pressed || _moving || _reorder.IsDragging) return; // never hide/reposition a window while it is being dragged
+        if (_pressed || _moving || Reordering) return; // never hide/reposition a window while it is being dragged
         var hide = _config.FloatHideFullscreen && (FullscreenOverride?.Invoke() ?? FullscreenInFront());
         if (hide != _fullscreenHidden)
         {

@@ -299,8 +299,22 @@ public partial class App : Application
             _float.PinsClickThrough = () => _pins.Count == 0 ? null : _pins.All(pin => pin.IsClickThrough);
             _float.PinsClosedAll = () => _pins.Count == 0 && _closedAll.Any(entry => _closedPins.Any(closed => ReferenceEquals(closed, entry)));
             _float.OrderChanged += () => _settings?.SyncFloatOrder();
+            _float.QuickTrayReordered += order =>
+            {
+                if (_settings is { } settings)
+                {
+                    settings.SyncQuickTrayOrder(order); // part of the settings draft; discard restores the saved order
+                }
+                else
+                {
+                    Config.QuickTrayEntries = QuickTray.Reorder(Config.QuickTrayEntries, order);
+                    Config.Save();
+                }
+            };
             _float.PinRequested += image => PinCentered(image);
             _float.PinFileRequested += (file, index) => PinFile(file, index % 8);
+            if (_settings?.MenuVisibility is { } preview)
+                _float.PreviewMenuVisibility(preview.Horizontal, preview.Shortcuts);
             _float.Show();
             if (_capturing)
             {
@@ -822,9 +836,10 @@ public partial class App : Application
         new SavedPromptWindow(path).Show();
     }
 
-    /// <summary>Settings window: the shadow sliders preview on every open pin (null = back to the saved values).</summary>
+    /// <summary>Settings window: preview the common shadow (null = back to the saved values).</summary>
     public void PreviewPinShadow((double Size, string Color, double Opacity)? shadow)
     {
+        _float?.PreviewShadow(shadow);
         foreach (var pin in _pins)
         {
             pin.PreviewShadow(shadow);
@@ -1137,6 +1152,7 @@ public partial class App : Application
         }
 
         _settings = new SettingsWindow(Config);
+        _settings.MenuVisibilityChanged += (horizontal, shortcuts) => _float?.PreviewMenuVisibility(horizontal, shortcuts);
         // The global hotkeys keep working with the settings open; they rest only while a hotkey box takes
         // keys (pressing F1 there sets the field instead of opening the capture overlay).
         _settings.RecordingHotkey += recording =>
@@ -1165,6 +1181,7 @@ public partial class App : Application
                 editor.ApplyToolbarOrder();
             }
 
+            _float?.RefreshQuickTray();
             _float?.ApplyLook(); // the pins' shadow is its shadow too
 
             _tray?.SetTooltip($"Markshot · {Config.CaptureHotkey} 截图 / {PinHotkeyLabel}");
@@ -1183,6 +1200,7 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(() => ShowSettings(page), DispatcherPriority.Background); // the defaults shown
             }
 
+            _float?.RefreshQuickTray(); // drop an unsaved live reorder
             PreviewPinShadow(null); // drop an unsaved preview
             // Back to the saved look (the 样式 page previews at once).
             Theme.Apply(Config.Theme);

@@ -206,10 +206,10 @@ def scene_capture():
     body += dim(p, [(0, x0)], [(0, y0)], [(1.4, 0), (2.8, x1 - x0)], [(1.4, 0), (2.8, y1 - y0)], d, [(1.1, 5.2)])
     body += f'''<g opacity="0">{show([(1.5, 5.2)], d)}<rect x="{x0}" y="{y0 - 24}" width="74" height="19" rx="4" fill="#1e1e1e" opacity=".9"/>
   <text x="{x0 + 37}" y="{y0 - 10}" text-anchor="middle" font-size="11" fill="#fff" {FONT}>244 × 162</text></g>'''
-    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'pin', 'save', 'copy']
+    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'copy', 'pin', 'save']
     bx = x1 - (len(bar) * 22 + 10)
     body += toolbar(bx, y1 + 8, bar, opacity_windows=[(3.0, 5.2)], dur=d)
-    copy_x, copy_y = bx + 8 + 11 * 22 + 8, y1 + 8 + 14
+    copy_x, copy_y = bx + 16 + bar.index('copy') * 22, y1 + 8 + 14
     body += ripple(copy_x, copy_y, 4.7, d)
     body += keycap(560, 24, 'F1', [(0.5, 1.5)], d)
     body += thumbnail(p, 600, 320, 5.4, d, f'{x0} {y0} {x1 - x0} {y1 - y0}')
@@ -241,7 +241,7 @@ def scene_annotate():
     p, d = 'ann', 11
     sx, sy, sw, sh = 50, 60, 300, 210
     body = desktop(p) + window_a(p) + window_b(p) + dim(p, None, None, None, None, d, [(0, d)], fixed=(sx, sy, sw, sh))
-    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'pin', 'save', 'copy']
+    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'copy', 'pin', 'save']
     bx, by = sx + sw - (len(bar) * 22 + 10), sy + sh + 8
     body += toolbar(bx, by, bar, highlight=[(0, None), (0.4, 0), (2.5, 1), (4.7, 4), (6.3, 3), (8.8, None)], dur=d)
     fade = anim('opacity', [(0, 1), (9.6, 1), (10.4, 0), (10.9, 0), (11, 1)], d)
@@ -274,10 +274,10 @@ def scene_pin():
     cx, cy = x + w / 2, y + h / 2
     body = desktop(p) + f'<g id="{p}page">{window_a(p)}</g>' + window_b(p)
     body += dim(p, None, None, None, None, d, [(0, 1.2)], fixed=(x, y, w, h))
-    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'pin', 'save', 'copy']
+    bar = ['rect', 'arrow', 'pen', 'text', 'number', 'mosaic', 'eraser', '|', 'ocr', 'copy', 'pin', 'save']
     bx = x + w - (len(bar) * 22 + 10)
     body += toolbar(bx, y + h + 8, bar, opacity_windows=[(0, 1.2)], dur=d)
-    pin_x, pin_y = bx + 8 + 9 * 22 + 8, y + h + 22
+    pin_x, pin_y = bx + 16 + bar.index('pin') * 22, y + h + 22
     body += ripple(pin_x, pin_y, 0.9, d)
     # the pin: the area's picture, with a shadow; dragged, zoomed, faded, turned, then F
     picture = f'<svg x="{x}" y="{y}" width="{w}" height="{h}" viewBox="{x} {y} {w} {h}"><use href="#{p}page"/></svg>'
@@ -364,7 +364,7 @@ def scene_translate():
     body = desktop(p) + f'<g filter="url(#{p}sh)"><rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="#fff"/></g>' + english
     body += f'<g opacity="0">{anim("opacity", [(2.3, 0), (2.9, 1), (6.8, 1), (7.3, 0)], d)}{chinese}</g>'
     body += dim(p, None, None, None, None, d, [(0, d)], fixed=(x - 6, y - 6, w + 12, h + 12))
-    bar = ['rect', 'arrow', 'text', 'mosaic', '|', 'ocr', 'translate', 'pin', 'copy']
+    bar = ['rect', 'arrow', 'text', 'mosaic', '|', 'ocr', 'translate', 'copy', 'pin']
     bx = x + w + 6 - (len(bar) * 22 + 10)
     body += toolbar(bx, y + h + 14, bar, highlight=[(0, None), (1.6, 6), (7.0, None)], dur=d)
     body += f'''<g opacity="0">{anim("opacity", [(2.6, 0), (2.9, 1), (6.8, 1), (7.1, 0)], d)}
@@ -396,23 +396,98 @@ def scene_winmouse():
     return svg(p, body, 'Win + 鼠标：不进截图界面，直接划区域')
 
 
+def shortcut_glyph(kind, x, y):
+    """Example file/folder icons, drawn around their centre (not Markshot action icons)."""
+    shapes = {
+        'folder': '<path d="M-10-7h8l2 3h10v12h-20z" fill="#e8a944"/><path d="M-10-2H10l-2 10h-18z" fill="#ffce66"/>',
+        'file': '<path d="M-7-10h9l5 5v15H-7z" fill="#e8f3ff"/><path d="M2-10v5h5M-4 0h8m-8 4h8" fill="none" stroke="#5996d7"/>',
+        'batch': '<rect x="-10" y="-8" width="20" height="16" rx="2" fill="#41516c"/><path d="M-6-4l4 3-4 3m6 0h5" stroke="#c3f7e0" stroke-width="1.4" fill="none"/>',
+    }
+    return f'<g transform="translate({x} {y})">{shapes[kind]}</g>'
+
+
 def scene_float():
-    p, d = 'fl', 8
-    bx, by = 560, 300
-    icons = ['capture', 'screen_record', 'ocr', 'edit', 'history']
-    row_w = len(icons) * 30 + 32
+    p, d = 'fl', 12
+    bx, by = 553, 267
+    tx, ty = 535, 62
+    up = (0.85, 1.14, 3.8, 4.22)  # hover, fully open, start folding as the drag starts, fully folded
+    down = (6.65, 6.94, 8.50, 8.83)
+    drag = [(0, (bx, by)), (up[2], (bx, by)), (5.25, (tx, ty)), (d, (tx, ty))]
+    actions = ['capture', 'screen_record', 'ocr', 'edit', 'history']
+    width = 10 + len(actions) * 28
+
+    def flyout(name, x, y, vertical, phases, face):
+        frames = [(t, v) for a, b, c, e in phases for t, v in [(a, 0), (b, 1), (c, 1), (e, 0)]]
+        squash = '1 0.4' if vertical else '0.4 1'
+        scale = [(t, '1 1' if v else squash) for t, v in frames]
+        return f'''<g transform="translate({x} {y})"><g id="{p}{name}" opacity="0">
+  {anim('opacity', frames, d)}<g>{transform('scale', scale, d)}<g filter="url(#{p}sh)">{face}</g></g></g></g>'''
+
+    row = f'<rect x="{-width}" y="-18" width="{width}" height="36" rx="9" fill="#1e1e1e"/>'
+    row += ''.join(f'<image class="ico" href="{ICONS[name]}" x="{-width + 10 + i * 28}" y="-9" width="18" height="18"/>'
+                   for i, name in enumerate(actions))
+
+    def column(top):
+        return f'<rect x="-18" y="{top}" width="36" height="100" rx="9" fill="#1e1e1e"/>' + ''.join(
+            shortcut_glyph(kind, 0, top + 20 + i * 30) for i, kind in enumerate(('folder', 'file', 'batch')))
+
     body = desktop(p) + f'<g id="{p}page">{window_a(p)}</g>'
-    clip = f'<clipPath id="{p}row"><rect y="{by - 20}" height="40" rx="20">{anim("x", [(1.0, bx), (1.35, bx - row_w), (4.2, bx - row_w), (4.55, bx)], d)}{anim("width", [(1.0, 0), (1.35, row_w + 20), (4.2, row_w + 20), (4.55, 0)], d)}</rect></clipPath>'
-    row = ''.join(f'<image class="ico" href="{ICONS[name]}" x="{bx - row_w + 10 + i * 30}" y="{by - 9}" width="18" height="18"/>' for i, name in enumerate(icons))
-    body += clip + f'<g clip-path="url(#{p}row)" filter="url(#{p}sh)"><rect x="{bx - row_w - 4}" y="{by - 20}" width="{row_w + 30}" height="40" rx="20" fill="#1e1e1e"/></g><g clip-path="url(#{p}row)">{row}</g>'
-    body += float_button(p, bx, by)
-    tip_x = bx - row_w + 10 + 2 * 30 + 9
-    body += f'''<g opacity="0">{show([(2.4, 3.8)], d)}<rect x="{tip_x - 32}" y="{by - 56}" width="64" height="24" rx="6" fill="#1e1e1e"/>
-  <text x="{tip_x}" y="{by - 40}" text-anchor="middle" font-size="11" fill="#fff" {FONT}>文字识别</text></g>'''
-    body += thumbnail(p, bx, by, 5.6, d, '60 150 120 70')
-    body += badge(150, 316, '任何程序复制图片，按钮上都会滑过缩略图', [(5.4, 7.2)], d)
-    body += cursor([(0, (420, 200)), (0.9, (bx + 4, by + 4)), (1.8, (bx + 4, by + 4)), (2.3, (tip_x, by + 2)), (3.9, (tip_x, by + 2)), (4.6, (430, 210)), (d, (430, 210))], d)
-    return svg(p, body, '悬浮按钮：单击截图，悬停展开更多')
+    body += f'<g id="{p}anchor">{move(drag, d)}'
+    body += flyout('row', -27, 0, False, [up, down], row)
+    body += flyout('up', 0, -27, True, [up], column(-100))
+    body += flyout('down', 0, 27, True, [down], column(0))
+    body += float_button(p, 0, 0) + '</g>'
+    body += ripple(bx, by, up[2], d)
+    icon_pointer = [(t, (x + 3, y + 2)) for t, (x, y) in drag[1:3]]
+    body += cursor([(0, (460, 200)), (up[0], (bx + 3, by + 2)), (1.45, (bx + 3, by + 2)),
+                    (2.12, (bx + 2, by - 103)), (2.72, (bx + 2, by - 103)), (3.42, (bx + 3, by + 2)),
+                    *icon_pointer, (5.62, (tx + 3, ty + 2)), (6.04, (tx - 85, ty + 65)),
+                    (down[0], (tx + 3, ty + 2)), (7.13, (tx + 3, ty + 2)), (7.72, (tx + 2, ty + 45)),
+                    (8.22, (tx + 2, ty + 45)), (down[2], (tx - 40, ty + 94)), (9.05, (435, 230))], d)
+    body += badge(42, 315, '悬停：横向菜单和快捷方式一起展开', [(1.1, 3.15)], d)
+    body += badge(42, 315, '拖动图标：两个菜单一起缩回', [(3.65, 5.55)], d, 'mouse_left')
+    body += badge(42, 315, '靠近顶部：快捷方式改向下展开', [(6.93, 8.6)], d)
+    body += thumbnail(p, tx, ty, 9.45, d, '60 150 120 70')
+    body += badge(42, 315, '复制图片后，图标会滑过缩略图', [(9.45, 11.1)], d)
+    return svg(p, body, '悬浮按钮：悬停展开横向菜单与快捷方式，拖动时一起缩回，顶部向下展开')
+
+
+def scene_shortcut_settings():
+    p, d = 'fs', 8
+    drop, enable, save = 2.65, 4.03, 5.48
+    body = desktop(p) + f'''<g filter="url(#{p}sh)"><rect x="34" y="22" width="572" height="208" rx="10" fill="#fff"/></g>
+  <g fill="#2b2f36" {FONT} font-size="13">
+    <text x="53" y="48" font-size="16" font-weight="700">设置 → 样式</text>
+    <text x="53" y="80">悬浮按钮</text><text x="53" y="107">点击行为</text>
+    <text x="53" y="138">图标</text><text x="53" y="176">快捷方式</text>
+  </g>
+  {toolbar(126, 62, ['capture', 'screen_record', 'ocr', 'edit', 'history'])}
+  <rect x="142" y="101" width="88" height="3" rx="1.5" fill="#d3d8df"/><circle cx="142" cy="102.5" r="5" fill="{ACCENT}"/>
+  <rect x="125" y="115" width="33" height="33" rx="6" fill="#f2f4f8"/><image href="{LOGO}" x="130" y="120" width="23" height="23"/>
+  <rect x="505" y="67" width="36" height="19" rx="9.5" fill="{ACCENT}"/><circle cx="531" cy="76.5" r="6" fill="#fff"/>
+  <rect x="122" y="154" width="306" height="34" rx="7" fill="#f7f8fa"/>
+  {''.join(f'<rect x="{127 + i * 30}" y="158" width="26" height="26" rx="5" fill="#f1f3f6" stroke="#d6dbe3"/>' for i in range(10))}
+  <g id="{p}dropped" opacity="0">{anim('opacity', [(drop - 0.02, 0), (drop, 1)], d)}{shortcut_glyph('folder', 140, 171)}</g>
+  <rect x="505" y="162" width="36" height="19" rx="9.5" fill="#c3c9d3"/>
+  <g id="{p}enabled" opacity="0">{anim('opacity', [(enable, 0), (enable + 0.14, 1)], d)}<rect x="505" y="162" width="36" height="19" rx="9.5" fill="{ACCENT}"/></g>
+  <circle cx="515" cy="171.5" r="6" fill="#fff">{anim('cx', [(enable, 515), (enable + 0.14, 531)], d)}</circle>
+  <rect x="499" y="196" width="60" height="24" rx="6" fill="{ACCENT}"/>
+  <text x="529" y="212" text-anchor="middle" fill="#fff" font-size="12" {FONT}>保存</text>
+  <g id="{p}saved" opacity="0">{show([(save + 0.22, 7.5)], d)}<text x="404" y="212" fill="#29774f" font-size="12" {FONT}>已保存</text></g>
+  <g filter="url(#{p}sh)"><rect x="405" y="246" width="190" height="89" rx="8" fill="#fff"/></g>
+  <rect x="406" y="247" width="188" height="22" rx="7" fill="#eff2f7"/>
+  <text x="419" y="262" font-size="11" fill="#414b57" {FONT}>资源管理器</text>
+  {shortcut_glyph('folder', 455, 290)}<text x="455" y="314" text-anchor="middle" font-size="11" fill="#414b57" {FONT}>素材</text>'''
+    carry = [(1.08, (455, 290)), (1.27, (455, 290)), (drop, (140, 171))]
+    ghost_opacity = [(1.08, 0), (1.27, 0.8), (drop - 0.02, 0.8), (drop, 0)]
+    body += f'<g opacity="0">{anim("opacity", ghost_opacity, d)}{move(carry, d)}{shortcut_glyph("folder", 0, 0)}</g>'
+    body += ripple(523, 171, enable, d) + ripple(529, 209, save, d)
+    body += cursor([(0, (374, 316)), *carry, (3.05, (140, 171)), (enable, (523, 171)), (4.52, (523, 171)),
+                    (save, (529, 209)), (5.83, (529, 209)), (6.28, (370, 237))], d)
+    body += badge(40, 281, '① 把文件或文件夹拖进插槽', [(0.8, 2.8)], d)
+    body += badge(40, 281, '② 打开「快捷方式」总开关', [(3.05, 4.57)], d)
+    body += badge(40, 281, '③ 保存，悬停图标即可使用', [(4.8, 7.45)], d)
+    return svg(p, body, '快捷方式设置：从资源管理器拖入十个插槽之一，打开右侧总开关，再保存')
 
 
 
@@ -464,7 +539,7 @@ def scene_ocr():
 <text x="64" y="236" font-size="15" fill="#2b2f36" {FONT}>面积 S = πr²，误差 ±0.5%</text>'''
     body = desktop(p) + doc
     body += dim(p, None, None, None, None, d, [(0, 2.0)], fixed=(54, 62, 262, 186))
-    body += toolbar(316 - (8 * 22 + 10), 254, ['rect', 'arrow', 'text', 'mosaic', '|', 'ocr', 'pin', 'copy'], opacity_windows=[(0, 2.0)], dur=d)
+    body += toolbar(316 - (8 * 22 + 10), 254, ['rect', 'arrow', 'text', 'mosaic', '|', 'ocr', 'copy', 'pin'], opacity_windows=[(0, 2.0)], dur=d)
     ocr_x = 316 - (8 * 22 + 10) + 8 + 5 * 22 + 8
     body += ripple(ocr_x, 268, 1.4, d)
     # the text recognition window: 原文 as a table (表格 on), then as text
@@ -580,7 +655,8 @@ def scene_record():
 SCENES = {
     'capture': scene_capture(), 'detect': scene_detect(), 'annotate': scene_annotate(), 'pin': scene_pin(),
     'long': scene_long(), 'translate': scene_translate(), 'winmouse': scene_winmouse(), 'float': scene_float(),
-    'lasso': scene_lasso(), 'ocr': scene_ocr(), 'editor': scene_editor(), 'record': scene_record(),
+    'shortcut-settings': scene_shortcut_settings(), 'lasso': scene_lasso(), 'ocr': scene_ocr(),
+    'editor': scene_editor(), 'record': scene_record(),
 }
 
 
@@ -629,7 +705,7 @@ content.append(section('start', '快速上手', f'''
 <ol class="steps">
   <li>按 {kbd('F1')}（或单击悬浮按钮）开始截图，屏幕会变暗。</li>
   <li>按住鼠标左键拖出要截的区域；也可以直接单击，截取鼠标下自动框住的窗口或元素。</li>
-  <li>在下方工具栏里画上批注，然后按 {kbd('Enter')} 或点「复制」——截图就在剪贴板里了，到聊天窗口或文档里 {kbd('Ctrl + V')} 粘贴即可。</li>
+  <li>在下方工具栏里画上批注，然后按 {kbd('Enter')} 或点「复制」（默认紧挨在「贴图」左边），到聊天窗口或文档里用 {kbd('Ctrl + V')} 粘贴。</li>
 </ol>
 {figure('capture', '按 F1 → 拖出区域 → 点复制（或按 Enter）。复制后，悬浮按钮上会滑过这张图的缩略图。')}
 <p class="tip">不想要这次截图？按 {kbd('Esc')} 或单击右键退出。{star("拖动中途按一下右键，就撤回这一次拖动")}——拖选区、画图形、移动元素都一样，不用松手再撤销。</p>'''))
@@ -740,13 +816,21 @@ content.append(section('winmouse', 'Win + 鼠标', f'''
 </ul>'''))
 
 content.append(section('float', '悬浮按钮', f'''
-{figure('float', '单击悬浮按钮截图；鼠标移上去展开截屏、录屏、文字识别、图片编辑器、贴图历史。')}
+{figure('float', '悬停展开两种菜单；拖动主图标时，两个菜单跟着图标缩回并淡出。上方空间不足时，快捷方式改在图标下方展开。')}
 <ul>
-  <li>单击的动作可以在设置里改（截图、文字识别、录屏……）；拖动按钮可以放到任何位置，会记住。</li>
+  <li>单击默认截图，可以在「点击行为」里更换。拖动主图标会记住位置，不用等菜单收完。</li>
+  <li>鼠标停在主图标或任一菜单上，两种菜单保持展开；鼠标移开则一起收起。单击桌面菜单里的快捷项，即可打开对应程序、文件或文件夹。</li>
   <li>{star("任何程序复制了图片，按钮上都会滑过一张缩略图")}，确认已经复制成功。</li>
   <li>把图片文件拖到按钮上，直接贴到屏幕中央。</li>
   <li>右键菜单：添加贴图、粘贴剪贴板、关闭 / 打开所有贴图、鼠标穿透、全屏时自动隐藏、设置。</li>
   <li>按钮图标可以换成自己的图片或 GIF（设置 → 样式 → 悬浮按钮）。</li>
+</ul>
+<h3>把常用文件放进「快捷方式」</h3>
+{figure('shortcut-settings', '设置 → 样式 → 悬浮按钮：把文件夹拖到图标下方的「快捷方式」插槽，打开右侧总开关，再点「保存」。')}
+<ul>
+  <li>「悬浮按钮」和「快捷方式」各有一个位于本行最右侧的总开关，互不影响。切换后可立刻把鼠标移到悬浮图标上预览；点「保存」保留状态，退出时选「不保存」则恢复原来的状态。</li>
+  <li>快捷方式默认关闭，设置中有 10 个插槽，支持从资源管理器拖入程序、文件夹、快捷方式和批处理文件等。</li>
+  <li>在设置里单击已填入的图标可显示或隐藏该项，长按拖动可排序，右键可移除。移除后其余图标自动补位；改动点「保存」才生效。</li>
 </ul>'''))
 
 content.append(section('record', '录屏', f'''

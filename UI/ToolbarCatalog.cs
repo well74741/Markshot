@@ -6,7 +6,7 @@ namespace Markshot.UI;
 internal static class ToolbarCatalog
 {
     public static readonly string[] Tools = { "Shape", "Pen", "Arrow", "Text", "Number", "Mosaic", "Eraser" };
-    public static readonly string[] CaptureActions = { "Scroll", "Record", "Ocr", "Close", "Clear", "Pin", "Save", "Translate", "Edit", "Copy" };
+    public static readonly string[] CaptureActions = AppConfig.DefaultCaptureActionOrder.Split(',');
     public static readonly string[] PinActions = { "Close", "Save", "Clear", "Edit", "Apply", "Copy" };
     public static readonly string[] EditorActions = { "New", "Paste", "Open", "Save", "Clear", "Pin", "Copy" };
 

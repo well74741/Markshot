@@ -52,8 +52,10 @@ public sealed class AppConfig
 
     public string PinToolHidden { get; set; } = "";
 
+    internal const string DefaultCaptureActionOrder = "Scroll,Record,Ocr,Close,Clear,Copy,Pin,Save,Translate,Edit";
+
     /// <summary>Order / hidden of the action buttons on the right of the annotation bar.</summary>
-    public string CaptureActionOrder { get; set; } = "Scroll,Record,Ocr,Close,Clear,Pin,Save,Translate,Edit,Copy";
+    public string CaptureActionOrder { get; set; } = DefaultCaptureActionOrder;
 
     public string CaptureActionHidden { get; set; } = "";
 
@@ -275,6 +277,12 @@ public sealed class AppConfig
     /// <summary>The user has switched the floating button on / off once (until then it is on).</summary>
     public bool FloatButtonChosen { get; set; }
 
+    public bool FloatMenuEnabled { get; set; } = true;
+
+    public bool QuickTrayEnabled { get; set; }
+
+    public List<QuickTrayEntry> QuickTrayEntries { get; set; } = new();
+
     /// <summary>What a click on the floating button does: one of its row's actions.</summary>
     public string FloatClickAction { get; set; } = "Capture";
 
@@ -315,6 +323,7 @@ public sealed class AppConfig
 
         RecentRegions ??= new List<CaptureRegion>();
         Recorder ??= new RecorderConfig();
+        QuickTrayEntries = QuickTray.Normalize(QuickTrayEntries);
         if (!FloatButtonChosen)
         {
             FloatButtonEnabled = true; // on until the user turns it off
@@ -327,11 +336,12 @@ public sealed class AppConfig
             FloatActionHidden = string.IsNullOrWhiteSpace(FloatActionHidden) ? "TogglePins" : FloatActionHidden + ",TogglePins";
         }
 
-        // An order that is still an old default (never rearranged) takes the new default: 复制 on the far right.
+        // Only migrate recognizable old defaults; don't move buttons in a custom order.
         var fresh = new AppConfig();
-        if (CaptureActionOrder == "Scroll,Record,Ocr,Close,Clear,Pin,Save,Copy,Translate,Edit")
+        if (CaptureActionOrder is "Scroll,Record,Ocr,Close,Clear,Pin,Save,Copy,Translate,Edit"
+            or "Scroll,Record,Ocr,Close,Clear,Pin,Save,Translate,Edit,Copy")
         {
-            CaptureActionOrder = fresh.CaptureActionOrder;
+            CaptureActionOrder = DefaultCaptureActionOrder;
         }
 
         if (PinActionOrder is "Close,Save,Clear,Apply,Copy,Edit" or "Close,Save,Clear,Apply,Edit")

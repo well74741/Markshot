@@ -193,6 +193,7 @@ public partial class SettingsWindow : Window
         text.Append(_shadowColor).Append('|').Append(_theme).Append('|').Append(_uiSize).Append('|')
             .Append(string.Join(",", _winMouse.Select(pair => pair.Key + ":" + pair.Value))).Append('|').Append(_floatClick).Append('|')
             .Append(string.Join(",", LiveSettings.Select(name => typeof(AppConfig).GetProperty(name)!.GetValue(_config))));
+        text.Append('\n').Append(JsonSerializer.Serialize(_quickTrayDraft));
         return text.ToString();
     }
 
@@ -291,13 +292,14 @@ public partial class SettingsWindow : Window
     private bool _ready; // the constructor has filled everything in: changes from here on are the user's
     private int _saves;
 
-    // ---- 悬浮按钮: every change applies and is saved at once ----------------------------------
+    // ---- 悬浮按钮: icon appearance and the existing action row preview live -----------------
 
     private void InitFloat()
     {
         FloatEnabledCheck.IsChecked = _config.FloatButtonEnabled;
         FloatFullscreenCheck.IsChecked = _config.FloatHideFullscreen;
         FloatCaptureHideCheck.IsChecked = _config.FloatHideWhileCapturing;
+        FloatMenuSwitch.IsChecked = _config.FloatMenuEnabled;
         var reorder = FillToolbarRow(FloatActionsRow, FloatButtonWindow.Actions, _config.FloatActionOrder, _config.FloatActionHidden);
         reorder.Reordered += _ =>
         {
@@ -312,6 +314,7 @@ public partial class SettingsWindow : Window
         FloatOpacitySlider.Value = Math.Round(Math.Clamp(_config.FloatIconOpacity, 0.2, 1) * 100);
         FloatOpacityValue.Text = $"{FloatOpacitySlider.Value:0}%";
         ShowFloatIcon();
+        InitQuickTray();
     }
 
     private static App? RunningApp => Application.Current as App;
@@ -1403,6 +1406,8 @@ public partial class SettingsWindow : Window
                 : 60;
 
         _config.FloatClickAction = _floatClick;
+        (_config.FloatMenuEnabled, _config.QuickTrayEnabled) = MenuVisibility;
+        _config.QuickTrayEntries = _quickTrayDraft.ToList();
         Saved = true;
         _saves++;
         _dirty = false;

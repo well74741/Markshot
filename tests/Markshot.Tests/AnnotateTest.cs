@@ -972,7 +972,12 @@ static class AnnotateTest
         Check(Array.IndexOf(captureKeys, "Clear") == Array.IndexOf(captureKeys, "Close") + 1, "capture bar: 清空批注 right of 关闭");
         Check(string.Join(",", pinKeys) == "Close,Save,Clear,Edit,Apply,Copy", "pin bar: 关闭 before 保存, 清空批注 before 应用, 复制 right of 应用");
         var editorKeys = (string[])catalog.GetField("EditorActions")!.GetValue(null)!;
-        Check(captureKeys[^1] == "Copy" && pinKeys[^1] == "Copy" && editorKeys[^1] == "Copy", "复制 is the rightmost button of every bar by default");
+        var captureDefaults = new AppConfig().CaptureActionOrder;
+        var capturePanel = (Panel)new AnnotationToolbar().FindName("CaptureActions");
+        Check(Array.IndexOf(captureKeys, "Copy") + 1 == Array.IndexOf(captureKeys, "Pin") &&
+              captureKeys.SequenceEqual(captureDefaults.Split(',')) && captureKeys.SequenceEqual(capturePanel.Children.OfType<FrameworkElement>().Select(button => (string)button.Tag)),
+            "capture bar: default configuration, settings catalogue and actual row all put 复制 immediately left of 贴图");
+        Check(pinKeys[^1] == "Copy" && editorKeys[^1] == "Copy", "复制 remains rightmost in pin and editor defaults");
         var oldConfig = new AppConfig
         {
             CaptureActionOrder = "Scroll,Record,Ocr,Close,Clear,Pin,Save,Copy,Translate,Edit",
@@ -980,10 +985,14 @@ static class AnnotateTest
             EditorActionOrder = "Paste,Open,Save,Clear,Copy,Pin"
         };
         oldConfig.EnsureDefaults();
-        var arranged = new AppConfig { CaptureActionOrder = "Copy,Scroll,Record,Ocr,Close,Clear,Pin,Save,Translate,Edit" };
+        var previousDefault = new AppConfig { CaptureActionOrder = "Scroll,Record,Ocr,Close,Clear,Pin,Save,Translate,Edit,Copy", CaptureActionHidden = "Record" };
+        previousDefault.EnsureDefaults();
+        const string customOrder = "Copy,Scroll,Record,Ocr,Close,Clear,Pin,Save,Translate,Edit";
+        var arranged = new AppConfig { CaptureActionOrder = customOrder };
         arranged.EnsureDefaults();
-        Check(oldConfig.CaptureActionOrder.EndsWith(",Copy") && oldConfig.PinActionOrder.EndsWith(",Copy") && oldConfig.EditorActionOrder.EndsWith(",Copy") &&
-              arranged.CaptureActionOrder.StartsWith("Copy,"), "an untouched old default order moves 复制 to the right; a rearranged one stays");
+        Check(oldConfig.CaptureActionOrder == captureDefaults && previousDefault.CaptureActionOrder == captureDefaults && previousDefault.CaptureActionHidden == "Record" &&
+            arranged.CaptureActionOrder == customOrder, "older capture defaults migrate without touching visibility or a custom order");
+        Check(oldConfig.PinActionOrder.EndsWith(",Copy") && oldConfig.EditorActionOrder.EndsWith(",Copy"), "legacy pin and editor orders still migrate as before");
         var order = (List<string>)catalog.GetMethod("Order")!.Invoke(null, new object[] { "Save,Apply,Edit", pinKeys })!;
         Check(order.Contains("Clear") && order.Contains("Close"), "an old saved order gets the new buttons");
         Check(order.IndexOf("Copy") == order.IndexOf("Apply") + 1, $"… 复制 right of 应用 ({string.Join(",", order)})");

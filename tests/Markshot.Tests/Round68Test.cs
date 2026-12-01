@@ -66,7 +66,9 @@ static class Round68Test
             button.Close();
             Check(Source("App.xaml.cs").Contains("new ClipboardWatcher(") && File.Exists(Repo.File("Core/ClipboardWatcher.cs")) &&
                   Source("Core/ClipboardWatcher.cs").Contains("AddClipboardFormatListener"), "a picture copied by any program shows on the button");
-            Check(Source("UI/SettingsWindow.xaml").Contains("显示悬浮按钮（点击行为可自定义，悬停展开更多）"), "settings: 点击行为可自定义");
+            var settings = new SettingsWindow(config);
+            Check(settings.FindName("FloatClickTrack") is Canvas, "settings: 点击行为 still has its own selector");
+            settings.Close();
         }
 
         // ---- 圆角 of rectangles is remembered
