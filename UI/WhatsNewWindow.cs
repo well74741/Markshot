@@ -7,6 +7,10 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
+        ("0.8.91", new[]
+        {
+            "原位翻译跟随倾斜文字的排版：按 OCR 识别出的行方向覆盖原文并画入译文，原图不旋转",
+        }),
         ("0.8.90", new[]
         {
             "截图切换到画笔或荧光笔时临时隐藏贯屏辅助线，退出后恢复原状态，保留 Alt 吸色十字",

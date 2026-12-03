@@ -14,7 +14,7 @@ namespace Markshot.Services;
 /// parallel batches (results cached) → repaint after every batch so the image
 /// fills in progressively → each paragraph is reflowed into its own area.
 /// </summary>
-public static class ImmersiveTranslator
+public static partial class ImmersiveTranslator
 {
     private const int BatchItems = 24;
     private const int BatchChars = 2400;
@@ -33,6 +33,9 @@ public static class ImmersiveTranslator
 
     public sealed record Paragraph(string Text, IReadOnlyList<Line> Lines, Int32Rect Box)
     {
+        // Box and measured lines use this paragraph's rectified coordinates; null means image coordinates.
+        internal LayoutFrame? Frame { get; init; }
+
         public double EmSize => Lines.Select(l => l.EmSize).OrderBy(v => v).ElementAt(Lines.Count / 2);
 
         /// <summary>Distance between consecutive baselines; 0 for a single line.</summary>
@@ -117,7 +120,7 @@ public static class ImmersiveTranslator
         var targetLabel = TargetLabel(target);
 
         var pixels = ReadPixels(image);
-        var paragraphs = GroupParagraphs(blocks.Select(b => Measure(pixels, b)).ToList())
+        var paragraphs = AnalyzeLayout(pixels, blocks)
             .Where(p => offline ? OfflinePacks.NeedsTranslation(p.Text, target) : NeedsTranslation(p.Text, target))
             .ToList();
         if (paragraphs.Count == 0)
@@ -291,11 +294,8 @@ public static class ImmersiveTranslator
     }
 
     /// <summary>Paragraphs as the translator sees them (for diagnostics and tests).</summary>
-    public static IReadOnlyList<Paragraph> Analyze(BitmapSource image, IReadOnlyList<OcrTextBlock> blocks)
-    {
-        var pixels = ReadPixels(image);
-        return GroupParagraphs(blocks.Select(b => Measure(pixels, b)).ToList());
-    }
+    public static IReadOnlyList<Paragraph> Analyze(BitmapSource image, IReadOnlyList<OcrTextBlock> blocks) =>
+        AnalyzeLayout(ReadPixels(image), blocks);
 
     /// <summary>Measures background, ink colour, ink extent and implied font size of one OCR line.</summary>
     private static Line Measure(Pixels px, OcrTextBlock block)
@@ -459,7 +459,12 @@ public static class ImmersiveTranslator
 
     // --------------------------------------------------------------- rendering
 
-    private sealed record Pixels(byte[] Data, int Width, int Height, int Stride);
+    private sealed record Pixels(byte[] Data, int SourceWidth, int SourceHeight, int Stride)
+    {
+        public LayoutFrame? Frame { get; init; }
+        public int Width => Frame?.Width ?? SourceWidth;
+        public int Height => Frame?.Height ?? SourceHeight;
+    }
 
     private static Pixels ReadPixels(BitmapSource image)
     {
@@ -476,32 +481,39 @@ public static class ImmersiveTranslator
         // Every paragraph is laid out first, then all the old text is covered, then all the new text drawn:
         // text that flows on is never painted over by the cover of the paragraph after it.
         var shared = SharedEm(paragraphs);
-        var placed = new List<Placement>();
+        var placed = new List<(Placement Place, Pixels LayoutPixels, MatrixTransform? ToImage)>();
         for (var i = 0; i < paragraphs.Count; i++)
         {
-            if (translations[i] is { Length: > 0 } text &&
-                !string.Equals(text, paragraphs[i].Text, StringComparison.Ordinal))
-            {
-                placed.Add(Layout(pixels, paragraphs[i], text, shared[i]));
-            }
+            var paragraph = paragraphs[i];
+            if (translations[i] is not { Length: > 0 } text || string.Equals(text, paragraph.Text, StringComparison.Ordinal))
+                continue;
+
+            var layout = paragraph.Frame is { } frame ? pixels with { Frame = frame } : pixels;
+            var transform = paragraph.Frame is { } angled ? new MatrixTransform(angled.ToImage) : null;
+            placed.Add((Layout(layout, paragraph, text, shared[i]), layout, transform));
         }
 
         var visual = new DrawingVisual();
         TextOptions.SetTextFormattingMode(visual, TextFormattingMode.Ideal);
         using (var dc = visual.RenderOpen())
         {
+            // Never deskew or resample the screenshot itself: only the cover and the new glyphs are turned.
             dc.DrawImage(image, new Rect(0, 0, pixels.Width, pixels.Height));
-            foreach (var place in placed)
+            foreach (var (place, layout, transform) in placed)
             {
+                if (transform != null) dc.PushTransform(transform);
                 foreach (var cover in place.Covers)
                 {
-                    Cover(dc, pixels, cover, place.Flat, place.Background);
+                    Cover(dc, layout, cover, place.Flat, place.Background);
                 }
+                if (transform != null) dc.Pop();
             }
 
-            foreach (var place in placed)
+            foreach (var (place, _, transform) in placed)
             {
+                if (transform != null) dc.PushTransform(transform);
                 dc.DrawText(place.Text, place.Origin);
+                if (transform != null) dc.Pop();
             }
         }
 
@@ -737,7 +749,8 @@ public static class ImmersiveTranslator
         {
             for (var x = Math.Max(0, x0); x < Math.Min(px.Width, x1); x++)
             {
-                if (Distance(At(px, x, y), background) > 28)
+                var color = Sample(px, x, y, out var inside);
+                if (!inside || Distance(color, background) > 28)
                 {
                     return false;
                 }
@@ -846,10 +859,20 @@ public static class ImmersiveTranslator
 
     // ----------------------------------------------------------------- helpers
 
-    private static Color At(Pixels px, int x, int y)
+    private static Color At(Pixels px, int x, int y) => Sample(px, x, y, out _);
+
+    private static Color Sample(Pixels px, int x, int y, out bool inside)
     {
-        x = Math.Clamp(x, 0, px.Width - 1);
-        y = Math.Clamp(y, 0, px.Height - 1);
+        if (px.Frame is { } frame)
+        {
+            var point = frame.ToImage.Transform(new Point(x + 0.5, y + 0.5));
+            x = (int)Math.Floor(point.X);
+            y = (int)Math.Floor(point.Y);
+        }
+
+        inside = x >= 0 && x < px.SourceWidth && y >= 0 && y < px.SourceHeight;
+        x = Math.Clamp(x, 0, px.SourceWidth - 1);
+        y = Math.Clamp(y, 0, px.SourceHeight - 1);
         var o = y * px.Stride + x * 4;
         return Color.FromRgb(px.Data[o + 2], px.Data[o + 1], px.Data[o]);
     }

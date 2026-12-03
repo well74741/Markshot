@@ -4,12 +4,27 @@ using SkiaSharp;
 
 namespace Markshot.Services;
 
+/// <summary>Detector corners in clockwise order, in input-image pixels (X right, Y down).</summary>
+public readonly record struct OcrQuad(
+    System.Windows.Point TopLeft,
+    System.Windows.Point TopRight,
+    System.Windows.Point BottomRight,
+    System.Windows.Point BottomLeft);
+
+public sealed record OcrTextBlock(string Text, System.Windows.Int32Rect Box)
+{
+    /// <summary>Optional detector geometry; use Box when it is unavailable.</summary>
+    public OcrQuad? Quad { get; init; }
+
+    // Geometry is metadata; keep the positional Text/Box equality used by layout.
+    public bool Equals(OcrTextBlock? other) => other is not null && Text == other.Text && Box.Equals(other.Box);
+    public override int GetHashCode() => HashCode.Combine(Text, Box);
+}
+
 /// <summary>
 /// Local OCR using RapidOcrNet (ONNX Runtime + PaddleOCR PP-OCRv5 models),
 /// the same model family PixPin uses. Images never leave the machine.
 /// </summary>
-public sealed record OcrTextBlock(string Text, System.Windows.Int32Rect Box);
-
 public static class OcrService
 {
     private static readonly object Gate = new();
@@ -128,15 +143,22 @@ public static class OcrService
                 part.Freeze();
                 var keepFrom = start == 0 ? 0 : start + Overlap / 2;
                 var keepTo = start + size >= length ? length : start + size - Overlap / 2;
+                var offset = new Vector(area.X, area.Y);
                 foreach (var block in RecognizePiece(part, languageTag))
                 {
-                    var box = horizontal
-                        ? new System.Windows.Int32Rect(block.Box.X + start, block.Box.Y, block.Box.Width, block.Box.Height)
-                        : new System.Windows.Int32Rect(block.Box.X, block.Box.Y + start, block.Box.Width, block.Box.Height);
+                    var box = new System.Windows.Int32Rect(
+                        block.Box.X + area.X, block.Box.Y + area.Y, block.Box.Width, block.Box.Height);
                     var middle = horizontal ? box.X + box.Width / 2 : box.Y + box.Height / 2;
                     if (middle >= keepFrom && middle < keepTo)
                     {
-                        found.Add(block with { Box = box });
+                        found.Add(block with
+                        {
+                            Box = box,
+                            Quad = block.Quad is { } quad
+                                ? new OcrQuad(quad.TopLeft + offset, quad.TopRight + offset,
+                                    quad.BottomRight + offset, quad.BottomLeft + offset)
+                                : null
+                        });
                     }
                 }
 
@@ -172,12 +194,16 @@ public static class OcrService
                 var minY = points.Min(point => point.Y);
                 var maxX = points.Max(point => point.X);
                 var maxY = points.Max(point => point.Y);
-                var rect = new System.Windows.Int32Rect(
-                    Math.Clamp(minX, 0, image.PixelWidth - 1),
-                    Math.Clamp(minY, 0, image.PixelHeight - 1),
-                    Math.Clamp(maxX - minX, 1, image.PixelWidth - Math.Max(0, minX)),
-                    Math.Clamp(maxY - minY, 1, image.PixelHeight - Math.Max(0, minY)));
-                blocks.Add(new OcrTextBlock(Cleanup(block.Text), rect));
+                var x = Math.Clamp(minX, 0, image.PixelWidth - 1);
+                var y = Math.Clamp(minY, 0, image.PixelHeight - 1);
+                // Clamp against the clamped origin so a box collapsed onto the far image edge still has a fallback.
+                var rect = new System.Windows.Int32Rect(x, y,
+                    (int)Math.Clamp((long)maxX - minX, 1, image.PixelWidth - x),
+                    (int)Math.Clamp((long)maxY - minY, 1, image.PixelHeight - y));
+                blocks.Add(new OcrTextBlock(Cleanup(block.Text), rect)
+                {
+                    Quad = CreateQuad(points, image.PixelWidth, image.PixelHeight)
+                });
             }
 
             return blocks
@@ -185,6 +211,39 @@ public static class OcrService
                 .ThenBy(block => block.Box.X)
                 .ToList();
         }
+    }
+
+    private static OcrQuad? CreateQuad(SKPointI[] points, int width, int height)
+    {
+        // RapidOcrNet 4.2.0 GetMiniBox orders TL, TR, BR, BL. Detect maps those same points
+        // to its input bitmap, including the right/bottom edges at width/height.
+        if (points.Length != 4)
+        {
+            return null;
+        }
+
+        foreach (var point in points)
+        {
+            if (point.X < 0 || point.X > width || point.Y < 0 || point.Y > height)
+            {
+                return null;
+            }
+        }
+
+        var topLeft = new Point(points[0].X, points[0].Y);
+        var topRight = new Point(points[1].X, points[1].Y);
+        var bottomRight = new Point(points[2].X, points[2].Y);
+        var bottomLeft = new Point(points[3].X, points[3].Y);
+
+        // Provider clipping/rounding can collapse corners. Require a strict clockwise convex quad.
+        static bool ClockwiseTurn(Point a, Point b, Point c) => Vector.CrossProduct(b - a, c - b) > 0;
+
+        return ClockwiseTurn(topLeft, topRight, bottomRight)
+               && ClockwiseTurn(topRight, bottomRight, bottomLeft)
+               && ClockwiseTurn(bottomRight, bottomLeft, topLeft)
+               && ClockwiseTurn(bottomLeft, topLeft, topRight)
+            ? new OcrQuad(topLeft, topRight, bottomRight, bottomLeft)
+            : null;
     }
 
     /// <summary>The text with its layout: lines as on the image, columns (tables) tab-separated, paragraphs apart.</summary>
