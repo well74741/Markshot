@@ -12,6 +12,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Markshot.Annotations;
 using Markshot.Core;
 using Markshot.UI;
 
@@ -602,6 +603,23 @@ static class CaptureTest
         Call(overlay, "CaptureKeyDown", Key.LeftAlt, false);
         Call(overlay, "CaptureKeyUp", Key.LeftAlt);
         Check(!overlay.ShowsCrosshair && ((FrameworkElement)overlay.FindName("CrossV")).Visibility == Visibility.Collapsed, "another tap hides it");
+
+        var horizontal = (FrameworkElement)overlay.FindName("CrossH");
+        var vertical = (FrameworkElement)overlay.FindName("CrossV");
+        overlay.SetCrosshair(true);
+        Call(overlay, "OnToolbarToolChanged", AnnotationTool.Pen);
+        Check(!overlay.ShowsCrosshair && horizontal.Visibility == Visibility.Collapsed && vertical.Visibility == Visibility.Collapsed,
+            "entering pen mode immediately hides already enabled screen-wide guides");
+        Call(overlay, "UpdateCrosshair", new Point(60, 40));
+        Check(horizontal.Visibility == Visibility.Collapsed && vertical.Visibility == Visibility.Collapsed &&
+            (bool)Call(overlay, "CaptureKeyDown", Key.LeftAlt, false), "pointer moves do not restore the guides; Alt remains the pen eyedropper shortcut");
+        Call(overlay, "CaptureKeyUp", Key.LeftAlt);
+        Call(overlay, "SetTool", AnnotationTool.Highlighter);
+        Call(overlay, "ToggleCrosshair");
+        Check(!overlay.ShowsCrosshair, "the guide toggle is suppressed while highlighting");
+        Call(overlay, "SetTool", AnnotationTool.Select);
+        Check(overlay.ShowsCrosshair && horizontal.Visibility == Visibility.Visible && vertical.Visibility == Visibility.Visible,
+            "leaving pen tools restores the previous guide setting without a mouse move");
         overlay.Close();
 
         Console.WriteLine(_fail == 0 ? "ALL PASS" : $"{_fail} FAILED");

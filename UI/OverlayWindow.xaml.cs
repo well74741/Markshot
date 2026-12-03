@@ -739,7 +739,7 @@ public partial class OverlayWindow : Window
 
     public bool ShowsCursor => _showCursor;
 
-    public bool ShowsCrosshair => _crosshair;
+    public bool ShowsCrosshair => _crosshair && !PenEyedropper.IsPen(_tool);
 
     /// <summary>显示鼠标: the screenshot with or without the pointer (copy, save, pin, mosaics … all use it).</summary>
     public void SetShowCursor(bool show)
@@ -781,24 +781,27 @@ public partial class OverlayWindow : Window
         }
     }
 
-    /// <summary>辅助线 on / off; it follows the mouse until switched off (or the capture ends).</summary>
+    /// <summary>Remember the requested guides; the pen temporarily suppresses only the screen-wide lines.</summary>
     public void SetCrosshair(bool on)
     {
         _crosshair = on;
-        if (!on)
-        {
-            CrossH.Visibility = Visibility.Collapsed;
-            CrossV.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         UpdateCrosshair(Mouse.GetPosition(Root));
+    }
+
+    private void ToggleCrosshair()
+    {
+        if (!PenEyedropper.IsPen(_tool)) SetCrosshair(!_crosshair);
     }
 
     private void UpdateCrosshair(Point dip)
     {
-        if (!_crosshair)
+        if (!ShowsCrosshair)
         {
+            if (CrossH.Visibility != Visibility.Collapsed)
+            {
+                CrossH.Visibility = Visibility.Collapsed;
+                CrossV.Visibility = Visibility.Collapsed;
+            }
             return;
         }
 
@@ -858,7 +861,7 @@ public partial class OverlayWindow : Window
 
         if (CaptureKey.Matches(config.CrosshairKey, key, modifiers))
         {
-            SetCrosshair(!_crosshair);
+            ToggleCrosshair();
             return true;
         }
 
@@ -889,7 +892,7 @@ public partial class OverlayWindow : Window
         var used = false;
         if (CaptureKey.IsModifierKey(key, CaptureKey.ModifierOf(config.CrosshairKey)))
         {
-            SetCrosshair(!_crosshair);
+            ToggleCrosshair();
             used = true;
         }
 

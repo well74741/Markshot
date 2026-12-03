@@ -7,6 +7,11 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
+        ("0.8.90", new[]
+        {
+            "截图切换到画笔或荧光笔时临时隐藏贯屏辅助线，退出后恢复原状态，保留 Alt 吸色十字",
+            "修复截图和贴图的「自定义颜色」吸管被置顶窗口挡住、无法取色和显示十字光标的问题",
+        }),
         ("0.8.89", new[]
         {
             "截图时鼠标移到提示卡片下沿高度或更高，当前屏幕的快捷键提示会渐隐；离开后渐显",

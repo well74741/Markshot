@@ -8,6 +8,14 @@ namespace Markshot.UI;
 // Capture window: annotation tools, selection of elements, text / watermark editing, undo.
 public partial class OverlayWindow
 {
+    private void ChangeAnnotationTool(AnnotationTool tool)
+    {
+        var wasPen = PenEyedropper.IsPen(_tool);
+        _tool = tool;
+        if (_crosshair && wasPen != PenEyedropper.IsPen(tool))
+            UpdateCrosshair(Mouse.GetPosition(Root)); // apply suppression immediately, even without a mouse move
+    }
+
     private void OnToolbarToolChanged(AnnotationTool tool)
     {
         if (tool == AnnotationTool.Spotlight && Editor.Items.OfType<SpotlightAnnotation>().FirstOrDefault() is { } existingSpot)
@@ -17,7 +25,7 @@ public partial class OverlayWindow
 
         _textEditor.Commit();
         _watermarkOff = false; // choosing the watermark tool means: show one
-        _tool = tool;
+        ChangeAnnotationTool(tool);
         _thickness = Toolbar.Thickness;
         ClearAnnotationSelection();
         ClearAnnotationHover();
@@ -41,7 +49,7 @@ public partial class OverlayWindow
             return;
         }
 
-        _tool = tool;
+        ChangeAnnotationTool(tool);
         _thickness = Toolbar.Thickness;
         ActivateWatermarkIfNeeded();
         UpdateCursorToPointer();
@@ -155,7 +163,7 @@ public partial class OverlayWindow
     private void SelectAnnotation(Annotation annotation)
     {
         _selectedAnnotation = annotation;
-        _tool = AnnotationTool.Select;
+        ChangeAnnotationTool(AnnotationTool.Select);
         Toolbar.SetTool(AnnotationTool.Select);
         Toolbar.SetSelection(annotation);
         Toolbar.SetColor(annotation.Color);
@@ -272,7 +280,7 @@ public partial class OverlayWindow
         if (_tool is not AnnotationTool.None and not AnnotationTool.Select)
         {
             // Drawing with the button: keep drawing in the new style, the element stays selected.
-            _tool = variant;
+            ChangeAnnotationTool(variant);
             Toolbar.SetTool(variant);
             SelectQuietly(replacement);
             _freshSelection = replacement;
@@ -448,7 +456,7 @@ public partial class OverlayWindow
             Editor.Items.Add(text);
         }
 
-        _tool = AnnotationTool.Text;
+        ChangeAnnotationTool(AnnotationTool.Text);
         Toolbar.SetTool(AnnotationTool.Text);
         Toolbar.SyncFrom(text);
         _textEditor.Begin(text, isNew, caretAt, selectAll);
@@ -553,7 +561,7 @@ public partial class OverlayWindow
     {
         FinishPolyline();
         _textEditor.Commit();
-        _tool = tool;
+        ChangeAnnotationTool(tool);
         Toolbar.SetTool(tool);
         if (tool != AnnotationTool.Select)
         {

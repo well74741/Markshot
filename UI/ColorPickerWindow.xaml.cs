@@ -126,8 +126,13 @@ public partial class ColorPickerWindow : Window
             _wasDown = true; // the press that opened it is not "outside"
             _outsideWatch.Start();
         };
-        Closed += (_, _) => _outsideWatch.Stop();
         Closing += (_, _) => _closing = true;
+        Closed += (_, _) =>
+        {
+            _closing = true;
+            _outsideWatch.Stop();
+            _shield?.End(false);
+        };
         Loaded += (_, _) =>
         {
             if (Content is FrameworkElement root)
@@ -366,13 +371,16 @@ public partial class ColorPickerWindow : Window
         }
 
         var original = CurrentColor;
-        _shield = new EyedropperShield();
-        _shield.Sampled += color => SetFromColor(Color.FromArgb((byte)Math.Round(_alpha * 255), color.R, color.G, color.B));
-        _shield.Finished += (picked, clicked) =>
+        var previousCursor = Mouse.OverrideCursor;
+        var shield = _shield = new EyedropperShield();
+        shield.Sampled += color => SetFromColor(Color.FromArgb((byte)Math.Round(_alpha * 255), color.R, color.G, color.B));
+        shield.Finished += (picked, clicked) =>
         {
             _shield = null;
-            Mouse.OverrideCursor = null;
+            Mouse.OverrideCursor = previousCursor;
             EyedropperButton.ClearValue(BackgroundProperty);
+            _wasDown = true; // don't treat the click that ended picking as a new outside click
+            if (_closing) return;
             if (!picked)
             {
                 SetFromColor(original);
@@ -391,13 +399,15 @@ public partial class ColorPickerWindow : Window
         // Active state: the button lights up and the pointer is a cross everywhere.
         EyedropperButton.Background = (Brush)FindResource("Accent");
         Mouse.OverrideCursor = Cursors.Cross;
-        _shield.Show();
+        shield.Show();
         Activate(); // the panel keeps the keyboard (Esc / Enter); the layer never takes the focus
 
-        // Keep the panel above the layer so it stays visible.
         var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         Native.SetWindowPos(handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
-            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        // Raising an owned, topmost dialog can also raise its owner. Place the shield immediately
+        // below the panel afterwards, or the capture/pin window can cover its hit area and cursor.
+        shield.PlaceBelow(handle);
     }
 
     private EyedropperShield? _shield;
@@ -449,7 +459,7 @@ public partial class ColorPickerWindow : Window
                     Native.GetSystemMetrics(Native.SM_YVIRTUALSCREEN),
                     Native.GetSystemMetrics(Native.SM_CXVIRTUALSCREEN),
                     Native.GetSystemMetrics(Native.SM_CYVIRTUALSCREEN),
-                    Native.SWP_SHOWWINDOW);
+                    Native.SWP_SHOWWINDOW | Native.SWP_NOACTIVATE);
             };
             MouseMove += (_, _) => Sample();
             // The layer keeps the whole click (down and up), so the window underneath never
@@ -468,6 +478,7 @@ public partial class ColorPickerWindow : Window
                 {
                     _pressed = false;
                     ReleaseMouseCapture();
+                    Sample();
                     Finish(true, true);
                 }
             };
@@ -477,6 +488,13 @@ public partial class ColorPickerWindow : Window
                 e.Handled = true;
                 Finish(false);
             };
+        }
+
+        public void PlaceBelow(IntPtr panel)
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            Native.SetWindowPos(handle, panel, 0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
 
         /// <summary>Ends picking from the panel (Esc / Enter / a click on the panel).</summary>
