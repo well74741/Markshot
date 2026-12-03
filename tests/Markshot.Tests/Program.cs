@@ -82,6 +82,8 @@ static class Program
         if (mode == "round80") Round80Test.Run();
         if (mode == "textframe") TextFrameRegression.Run();
         if (mode == "groupframe") GroupFrameRegression.Run();
+        if (mode == "capture-hint-hover") CaptureHintHoverRegression.Run();
+        if (mode == "ocr-translation-layout") OcrTranslationLayoutTest.Run();
         if (mode == "pen-canvas-sample") PenCanvasSampleRegression.Run();
         if (mode == "off-canvas-draw") OffCanvasDrawRegression.Run();
         if (mode == "quicktray") QuickTrayTest.Run();

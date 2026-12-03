@@ -461,8 +461,8 @@ public partial class TranslationWindow : Window
             return;
         }
 
-        var text = SourceBox.Text.Trim();
-        if (text.Length == 0)
+        var text = SourceBox.Text;
+        if (string.IsNullOrWhiteSpace(text))
         {
             SetStatus("没有可翻译的文本。", StatusKind.Idle);
             return;
@@ -477,7 +477,7 @@ public partial class TranslationWindow : Window
             var target = ResolveTarget();
 
             var provider = TranslationService.Create(App.Config.Translation);
-            var result = await provider.TranslateAsync(text, target, _cts.Token);
+            var result = await OcrTranslation.TranslateAsync(provider, text, target, _cts.Token);
 
             if (_closed)
             {

@@ -217,7 +217,7 @@ public partial class OverlayWindow : Window
             }
         }), System.Windows.Threading.DispatcherPriority.Input);
         Editor.SizeLabelVisible = false; // the editable SizeBox is the label
-        UiScale.Attach(Hint);
+        UiScale.Attach(HintCard);
         UiScale.Attach(SizeBox);
         UiScale.Attach(TranslateStatus);
         UiScale.Attach(TranslateProgress);
@@ -368,6 +368,14 @@ public partial class OverlayWindow : Window
         _bounds = bounds;
         FillHint(HintText);
         Motion.PopOnShow(Hint, fromAbove: true); // the hint drops in when the capture opens (and when it comes back)
+        AddHandler(Mouse.PreviewMouseMoveEvent, new MouseEventHandler((_, e) =>
+        {
+            if (Hint.Visibility == Visibility.Visible || _hoveredHint != null)
+            {
+                UpdateHintHover(e.GetPosition(UiLayer));
+            }
+        }), handledEventsToo: true);
+        Root.MouseLeave += (_, _) => SetHoveredHint(null);
         PreviewMouseMove += (_, e) => UpdateCrosshair(e.GetPosition(Root));
         PreviewMouseDown += (_, _) => _tapKey = null; // Alt+drag and the like is no tap
         PreviewMouseLeftButtonDown += OnQuickDoubleClick;

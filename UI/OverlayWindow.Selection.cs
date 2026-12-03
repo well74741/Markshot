@@ -300,54 +300,122 @@ public partial class OverlayWindow
     }
 
     private readonly List<Border> _extraHints = new();
+    private readonly List<(Border Hint, Rect Monitor)> _hintAreas = new();
+    private Border? _hoveredHint;
+    private bool _hintHoverRefreshPending;
 
     /// <summary>The hint sits at the top centre of every monitor (copies follow the first one's visibility).</summary>
     private void PositionHint()
     {
-        Hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var monitors = Core.Recording.Monitors.All()
             .Where(m => m.Bounds.X < _bounds.X + _bounds.Width && m.Bounds.X + m.Bounds.Width > _bounds.X &&
                         m.Bounds.Y < _bounds.Y + _bounds.Height && m.Bounds.Y + m.Bounds.Height > _bounds.Y)
-            .ToList();
-        if (monitors.Count <= 1)
-        {
-            Canvas.SetLeft(Hint, Math.Max(8, (ActualWidth - Hint.DesiredSize.Width) / 2));
-            Canvas.SetTop(Hint, 28);
-            return;
-        }
+            .Select(m => new Rect((m.Bounds.X - _bounds.X) / _scale, (m.Bounds.Y - _bounds.Y) / _scale,
+                m.Bounds.Width / _scale, m.Bounds.Height / _scale))
+            .ToArray();
+        var overlayArea = new Rect(0, 0, ActualWidth > 0 ? ActualWidth : _bounds.Width / _scale,
+            ActualHeight > 0 ? ActualHeight : _bounds.Height / _scale);
+        ArrangeHintSlots(monitors.Length <= 1 ? new[] { overlayArea } : monitors);
 
-        while (_extraHints.Count < monitors.Count - 1)
+        // The pointer can already be over the hint when capture opens or the selection is reset.
+        if (IsVisible && !_hintHoverRefreshPending)
         {
-            var copy = new Border
+            _hintHoverRefreshPending = true;
+            Dispatcher.InvokeAsync(() =>
             {
-                Background = Hint.Background,
-                BorderBrush = Hint.BorderBrush,
-                BorderThickness = Hint.BorderThickness,
-                CornerRadius = Hint.CornerRadius,
-                Padding = Hint.Padding,
-                IsHitTestVisible = false,
-                LayoutTransform = UiScale.Transform,
-                Child = new TextBlock
+                _hintHoverRefreshPending = false;
+                if (!_closed && IsVisible && Hint.Visibility == Visibility.Visible)
                 {
-                    Foreground = ((TextBlock)Hint.Child).Foreground,
-                    FontSize = ((TextBlock)Hint.Child).FontSize
+                    UpdateHintHover(Mouse.GetPosition(UiLayer));
                 }
-            };
-            FillHint((TextBlock)copy.Child);
-            copy.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = Hint });
-            copy.SetBinding(OpacityProperty, new System.Windows.Data.Binding(nameof(Opacity)) { Source = Hint });
-            UiLayer.Children.Insert(UiLayer.Children.IndexOf(Hint) + 1, copy);
-            _extraHints.Add(copy);
+            }, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void ArrangeHintSlots(IReadOnlyList<Rect> monitors)
+    {
+        Hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _hintAreas.Clear();
+        var extraCount = Math.Max(0, monitors.Count - 1);
+        while (_extraHints.Count < extraCount) AddHintCopy();
+        while (_extraHints.Count > extraCount)
+        {
+            UiLayer.Children.Remove(_extraHints[^1]);
+            _extraHints.RemoveAt(_extraHints.Count - 1);
         }
 
         for (var i = 0; i < monitors.Count; i++)
         {
             var element = i == 0 ? Hint : _extraHints[i - 1];
-            var b = monitors[i].Bounds;
-            var left = (b.X - _bounds.X) / _scale;
-            var width = b.Width / _scale;
-            Canvas.SetLeft(element, left + Math.Max(8, (width - Hint.DesiredSize.Width) / 2));
-            Canvas.SetTop(element, (b.Y - _bounds.Y) / _scale + 28);
+            var monitor = monitors[i];
+            Canvas.SetLeft(element, monitor.Left + Math.Max(8, (monitor.Width - Hint.DesiredSize.Width) / 2));
+            Canvas.SetTop(element, monitor.Top + 28);
+            _hintAreas.Add((element, monitor));
+        }
+    }
+
+    private void AddHintCopy()
+    {
+        var text = new TextBlock { Foreground = HintText.Foreground, FontSize = HintText.FontSize };
+        FillHint(text);
+        var copy = new Border
+        {
+            IsHitTestVisible = false,
+            Child = new Border
+            {
+                Background = HintCard.Background,
+                BorderBrush = HintCard.BorderBrush,
+                BorderThickness = HintCard.BorderThickness,
+                CornerRadius = HintCard.CornerRadius,
+                Padding = HintCard.Padding,
+                LayoutTransform = UiScale.Transform,
+                Child = text
+            }
+        };
+        copy.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = Hint });
+        copy.SetBinding(OpacityProperty, new System.Windows.Data.Binding(nameof(Opacity)) { Source = Hint });
+        UiLayer.Children.Insert(UiLayer.Children.IndexOf(Hint) + 1, copy);
+        _extraHints.Add(copy);
+    }
+
+    private void UpdateHintHover(Point point)
+    {
+        Border? hovered = null;
+        if (Hint.Visibility == Visibility.Visible && new Rect(UiLayer.RenderSize).Contains(point))
+        {
+            // Use the full width of the pointer's monitor and the card's laid-out bottom,
+            // independent of opacity or the pop transform (including when the card is transparent).
+            foreach (var (hint, monitor) in _hintAreas)
+            {
+                if (point.X < monitor.Left || point.X >= monitor.Right || point.Y < monitor.Top || point.Y >= monitor.Bottom)
+                    continue;
+
+                var bottom = VisualTreeHelper.GetOffset(hint).Y + hint.RenderSize.Height;
+                if (hint.RenderSize.Height > 0 && point.Y <= bottom) hovered = hint;
+                break;
+            }
+        }
+
+        SetHoveredHint(hovered);
+    }
+
+    private void SetHoveredHint(Border? hint)
+    {
+        if (ReferenceEquals(hint, _hoveredHint))
+        {
+            return;
+        }
+
+        // Fade only the card itself; the outer element owns the existing visibility and pop animation.
+        if (_hoveredHint?.Child is UIElement previous)
+        {
+            Motion.Fade(previous, 1);
+        }
+
+        _hoveredHint = hint;
+        if (hint?.Child is UIElement current)
+        {
+            Motion.Fade(current, 0);
         }
     }
 

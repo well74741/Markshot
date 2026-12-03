@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
@@ -8,16 +9,26 @@ namespace Markshot.Services;
 
 /// <summary>
 /// 离线翻译包: Marian (opus-mt) models in ONNX, downloaded on demand (never shipped with the app) into
-/// %LOCALAPPDATA%\Markshot\translate\&lt;pack&gt;. A backup for when no large-model API is set up; Chinese ↔ English.
+/// %LOCALAPPDATA%\Markshot\translate\&lt;pack&gt;. Non-English pairs use English as the intermediate language.
 /// </summary>
 public static class OfflinePacks
 {
-    public sealed record Pack(string Id, string Repo, string Label, string SourceLabel, string TargetLabel, string Prefix, long ApproxBytes);
+    public sealed record Pack(string Id, string Repo, string Label, long ApproxBytes);
+    public sealed record Step(Pack Pack, string Prefix = "");
 
-    public static readonly Pack[] All =
+    private static readonly Pack EnglishToChinese = new("en-zh", "Xenova/opus-mt-en-zh", "英文 → 中文", 120_000_000);
+    private static readonly Pack ChineseToEnglish = new("zh-en", "Xenova/opus-mt-zh-en", "中文 → 英文", 120_000_000);
+    private static readonly Pack EnglishToMulti = new("en-mul", "Xenova/opus-mt-en-mul", "英文 → 日法德西俄", 118_000_000);
+    private static readonly Pack MultiToEnglish = new("mul-en", "Xenova/opus-mt-mul-en", "日法德西俄 → 英文", 118_000_000);
+    private static readonly Pack KoreanToEnglish = new("ko-en", "Xenova/opus-mt-ko-en", "韩文 → 英文", 120_000_000);
+
+    public static readonly Pack[] All = { EnglishToChinese, ChineseToEnglish, EnglishToMulti, MultiToEnglish, KoreanToEnglish };
+
+    // https://huggingface.co/Helsinki-NLP/opus-mt-en-mul and the Xenova export's tokenizer.json.
+    // The reverse model accepts these source languages without a tag; neither model supports Korean.
+    private static readonly Dictionary<string, string> MultiPrefixes = new()
     {
-        new("en-zh", "Xenova/opus-mt-en-zh", "英文 → 中文", "English", "中文", ">>cmn_Hans<< ", 120_000_000),
-        new("zh-en", "Xenova/opus-mt-zh-en", "中文 → 英文", "中文", "English", "", 120_000_000),
+        ["ja"] = ">>jpn<<", ["fr"] = ">>fra<<", ["de"] = ">>deu<<", ["es"] = ">>spa<<", ["ru"] = ">>rus<<"
     };
 
     /// <summary>What is fetched (remote path, local name).</summary>
@@ -55,19 +66,118 @@ public static class OfflinePacks
         return Directory.Exists(folder) ? new DirectoryInfo(folder).GetFiles().Sum(file => file.Length) : 0;
     }
 
-    /// <summary>The pack for a text into a target language (Chinese ↔ English), or null.</summary>
-    public static Pack? For(string text, string targetLanguage)
+    /// <summary>An ordered offline route, null if unsupported, empty if no translation is needed.</summary>
+    public static Step[]? For(string text, string targetLanguage)
     {
-        var toChinese = targetLanguage.Contains('中') || targetLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase) ||
-                        targetLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var toEnglish = targetLanguage.Contains('英') || targetLanguage.Contains("English", StringComparison.OrdinalIgnoreCase) ||
-                        targetLanguage.StartsWith("en", StringComparison.OrdinalIgnoreCase);
-        if (toChinese)
+        var target = LanguageCode(targetLanguage);
+        if (target == null)
         {
-            return Find("en-zh");
+            return null;
         }
 
-        return toEnglish ? Find("zh-en") : null;
+        var source = DetectSource(text);
+        if (source.Length == 0 || SameLanguage(source, target))
+        {
+            return Array.Empty<Step>();
+        }
+
+        var intoEnglish = source switch
+        {
+            "zh" => new Step(ChineseToEnglish),
+            "ko" => new Step(KoreanToEnglish),
+            _ when MultiPrefixes.ContainsKey(source) => new Step(MultiToEnglish),
+            _ => null
+        };
+        var fromEnglish = target switch
+        {
+            "zh" => new Step(EnglishToChinese, ">>cmn_Hans<<"),
+            "zh-hant" => new Step(EnglishToChinese, ">>cmn_Hant<<"),
+            _ when MultiPrefixes.TryGetValue(target, out var prefix) => new Step(EnglishToMulti, prefix),
+            _ => null
+        };
+        if ((source != "en" && intoEnglish == null) || (target != "en" && fromEnglish == null))
+        {
+            return null;
+        }
+
+        if (intoEnglish == null) return new[] { fromEnglish! };
+        return fromEnglish == null ? new[] { intoEnglish } : new[] { intoEnglish, fromEnglish };
+    }
+
+    private static bool SameLanguage(string source, string? target) => source == target || (source == "zh" && target == "zh-hant");
+
+    internal static bool NeedsTranslation(string text, string targetLanguage)
+    {
+        var source = DetectSource(text);
+        return source.Length > 0 && !SameLanguage(source, LanguageCode(targetLanguage));
+    }
+
+    internal static string? LanguageCode(string language)
+    {
+        var tag = language.Trim().ToLowerInvariant().Replace('_', '-');
+        if (tag.StartsWith("zh-hant-", StringComparison.Ordinal)) return "zh-hant";
+        var name = tag.Split('-', 2)[0];
+        return tag switch
+        {
+            "zh-hant" or "zh-tw" or "zh-hk" or "zh-mo" or "繁体中文" or "繁體中文" or "traditional chinese" => "zh-hant",
+            "简体中文" or "簡體中文" or "中文" or "中文（简体）" or "汉语" or "chinese" or "simplified chinese" => "zh",
+            "english" or "英文" or "英语" => "en",
+            "japanese" or "日本語" or "日语" or "日文" => "ja",
+            "korean" or "한국어" or "韩语" or "韩文" => "ko",
+            "french" or "français" or "法语" or "法文" => "fr",
+            "german" or "deutsch" or "德语" or "德文" => "de",
+            "spanish" or "español" or "西班牙语" or "西语" => "es",
+            "russian" or "русский" or "俄语" or "俄文" => "ru",
+            _ when name is "zh" or "en" or "ja" or "ko" or "fr" or "de" or "es" or "ru" => name,
+            _ => null
+        };
+    }
+
+    internal static string SourceLabel(string code) => code switch
+    {
+        "zh" or "zh-hant" => "中文", "en" => "English", "ja" => "日本語", "ko" => "한국어",
+        "fr" => "Français", "de" => "Deutsch", "es" => "Español", "ru" => "Русский",
+        _ => "未识别语种"
+    };
+
+    private static readonly (string Code, string Common, string Distinctive)[] LatinClues =
+    {
+        ("en", "the and this that you your is are click save please settings", ""),
+        ("fr", "les des une est avec vous votre vos pour dans pas cette cliquez veuillez enregistrer", "bonjour merci français réglages"),
+        ("de", "das die der den und ist sind mit ich nicht sie ihre bitte speichern klicken", "hallo danke deutsch einstellungen"),
+        ("es", "los las una para por con usted esta que qué está haga clic guardar cambios", "hola gracias español buenos días")
+    };
+
+    /// <summary>Offline source guess. Pure Han defaults to Chinese; ambiguous Latin defaults to English.</summary>
+    internal static string DetectSource(string text)
+    {
+        int kana = 0, hangul = 0, han = 0, cyrillic = 0, latin = 0, letters = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (!Rune.IsLetter(rune)) continue;
+            letters++;
+            switch (rune.Value)
+            {
+                case >= 0x3040 and <= 0x30FF or >= 0xFF66 and <= 0xFF9F: kana++; break;
+                case >= 0x1100 and <= 0x11FF or >= 0x3130 and <= 0x318F or >= 0xAC00 and <= 0xD7FF: hangul++; break;
+                case >= 0x3400 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0x20000 and <= 0x323AF: han++; break;
+                case >= 0x0400 and <= 0x052F: cyrillic++; break;
+                case >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= 0x00C0 and <= 0x024F: latin++; break;
+            }
+        }
+
+        if (letters == 0) return "";
+        if (kana > 0 && kana * 4 >= han && (kana + han) * 3 >= letters) return "ja";
+        if (hangul > 0 && hangul >= han && hangul * 3 >= letters) return "ko";
+        if (han > 0 && han * 3 >= letters) return "zh";
+        if (cyrillic > 0 && cyrillic * 2 >= letters) return "ru";
+        if (latin == 0 || latin * 2 < letters) return "und";
+
+        var words = Regex.Matches(text.ToLowerInvariant(), @"\p{L}+").Select(match => match.Value).ToHashSet();
+        var ranked = LatinClues.Select(clue => (clue.Code, Score: clue.Common.Split(' ').Count(words.Contains) +
+                2 * clue.Distinctive.Split(' ', StringSplitOptions.RemoveEmptyEntries).Count(words.Contains)))
+            .OrderByDescending(clue => clue.Score).ToArray();
+        return ranked[0].Score >= 2 && ranked[0].Score > ranked[1].Score ? ranked[0].Code : "en";
     }
 
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
@@ -139,18 +249,24 @@ public sealed class OfflineTranslator : IDisposable
     private readonly InferenceSession _decoder;
     private readonly Unigram _tokenizer;
     private readonly int _pad;
-    private readonly string _prefix;
     private readonly object _run = new();
 
     private OfflineTranslator(OfflinePacks.Pack pack)
     {
         var folder = OfflinePacks.Folder(pack);
-        var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8) };
-        _encoder = new InferenceSession(Path.Combine(folder, "encoder.onnx"), options);
-        _decoder = new InferenceSession(Path.Combine(folder, "decoder.onnx"), options);
         _tokenizer = Unigram.Load(Path.Combine(folder, "tokenizer.json"));
-        _pad = _tokenizer.Id("<pad>") ?? 65000;
-        _prefix = pack.Prefix;
+        _pad = _tokenizer.Id("<pad>") ?? throw new InvalidDataException($"离线翻译包「{pack.Label}」缺少 <pad> 词元");
+        using var options = new SessionOptions { IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8) };
+        _encoder = new InferenceSession(Path.Combine(folder, "encoder.onnx"), options);
+        try
+        {
+            _decoder = new InferenceSession(Path.Combine(folder, "decoder.onnx"), options);
+        }
+        catch
+        {
+            _encoder.Dispose();
+            throw;
+        }
     }
 
     private static long _lastUse;
@@ -214,22 +330,27 @@ public sealed class OfflineTranslator : IDisposable
     }
 
     /// <summary>Translates line by line (each line one sentence for the model; blank lines stay).</summary>
-    public string Translate(string text, CancellationToken token)
+    public string Translate(string text, string prefix, CancellationToken token)
     {
+        if (prefix.Length > 0 && _tokenizer.Id(prefix) == null)
+        {
+            throw new InvalidDataException($"离线翻译包缺少目标语言词元 {prefix}，请删除后重新下载");
+        }
+
         var lines = text.Replace("\r\n", "\n").Split('\n');
         var result = new List<string>(lines.Length);
         foreach (var line in lines)
         {
             token.ThrowIfCancellationRequested();
-            result.Add(string.IsNullOrWhiteSpace(line) ? line : TranslateLine(line.Trim(), token));
+            result.Add(string.IsNullOrWhiteSpace(line) ? line : TranslateLine(line.Trim(), prefix, token));
         }
 
         return string.Join(Environment.NewLine, result);
     }
 
-    private string TranslateLine(string line, CancellationToken token)
+    private string TranslateLine(string line, string prefix, CancellationToken token)
     {
-        var ids = _tokenizer.Encode(_prefix + line);
+        var ids = _tokenizer.Encode(prefix.Length > 0 ? prefix + " " + line : line);
         if (ids.Count > 500)
         {
             ids = ids.Take(500).ToList();
@@ -452,41 +573,46 @@ public sealed class OfflineTranslator : IDisposable
     }
 }
 
-/// <summary>The offline packs as a translation provider (Chinese ↔ English).</summary>
+/// <summary>Runs the downloaded offline model(s), using English when a pair needs two steps.</summary>
 public sealed class OfflineProvider : ITranslationProvider
 {
-    public async Task<string> TranslateAsync(string text, string targetLanguage, CancellationToken cancellationToken)
+    public Task<string> TranslateAsync(string text, string targetLanguage, CancellationToken cancellationToken) =>
+        string.IsNullOrWhiteSpace(text) ? Task.FromResult(string.Empty) :
+            Task.Run(() => Translate(text, targetLanguage, cancellationToken), cancellationToken);
+
+    public Task<IReadOnlyList<string>> TranslateBatchAsync(IReadOnlyList<string> segments, string targetLanguage, CancellationToken cancellationToken) =>
+        segments.Count == 0 ? Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()) :
+            Task.Run<IReadOnlyList<string>>(() => segments.Select(segment => Translate(segment, targetLanguage, cancellationToken)).ToArray(), cancellationToken);
+
+    private static string Translate(string text, string targetLanguage, CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(text)) return text;
+
+        var route = OfflinePacks.For(text, targetLanguage);
+        if (route == null)
         {
-            return string.Empty;
+            if (OfflinePacks.LanguageCode(targetLanguage) == "ko")
+            {
+                throw new InvalidOperationException("韩文离线包仅支持从韩文翻出，请选择其他目标语言，或使用大模型 API 译成韩文");
+            }
+
+            throw new InvalidOperationException("离线翻译不支持这个语言方向。支持中、英、日、法、德、西、俄语，韩语仅作原文");
         }
 
-        var translator = Translator(text, targetLanguage);
-        return await Task.Run(() => translator.Translate(text, cancellationToken), cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<string>> TranslateBatchAsync(IReadOnlyList<string> segments, string targetLanguage, CancellationToken cancellationToken)
-    {
-        if (segments.Count == 0)
+        var missing = route.Where(step => !OfflinePacks.IsInstalled(step.Pack)).Select(step => step.Pack.Label).Distinct().ToArray();
+        if (missing.Length > 0)
         {
-            return Array.Empty<string>();
+            var pivot = route.Length > 1 ? "此方向经英文中转。" : "";
+            throw new InvalidOperationException($"{pivot}还没有下载离线翻译包「{string.Join("」「", missing)}」：设置 → 翻译 → 离线翻译包");
         }
 
-        var translator = Translator(string.Join("\n", segments), targetLanguage);
-        return await Task.Run(() => (IReadOnlyList<string>)segments
-            .Select(segment => string.IsNullOrWhiteSpace(segment) ? segment : translator.Translate(segment, cancellationToken)).ToList(), cancellationToken);
-    }
-
-    private static OfflineTranslator Translator(string text, string targetLanguage)
-    {
-        var pack = OfflinePacks.For(text, targetLanguage)
-                   ?? throw new InvalidOperationException("离线翻译包只支持中文 ↔ 英文，请把目标语言设为简体中文或 English");
-        if (!OfflinePacks.IsInstalled(pack))
+        foreach (var step in route)
         {
-            throw new InvalidOperationException($"还没有下载离线翻译包「{pack.Label}」：设置 → 翻译 → 离线翻译包");
+            token.ThrowIfCancellationRequested();
+            text = OfflineTranslator.Get(step.Pack).Translate(text, step.Prefix, token);
         }
 
-        return OfflineTranslator.Get(pack);
+        return text;
     }
 }

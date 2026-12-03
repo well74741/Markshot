@@ -467,7 +467,7 @@ public partial class SettingsWindow : Window
             action.Click += PackAction_Click;
             DockPanel.SetDock(action, Dock.Right);
             row.Children.Add(action);
-            var name = new TextBlock { Text = pack.Label, Width = 96, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
+            var name = new TextBlock { Text = pack.Label, Width = 130, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
             name.SetResourceReference(TextBlock.ForegroundProperty, Theme.Key(0xFFD8D8D8));
             DockPanel.SetDock(name, Dock.Left);
             row.Children.Add(name);

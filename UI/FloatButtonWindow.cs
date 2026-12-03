@@ -18,7 +18,9 @@ public sealed class FloatButtonWindow : Window
     /// <summary>The main button at size 1 (the setting goes up to twice that).</summary>
     public const double BaseSize = 46;
 
-    private double MainSize => BaseSize * Math.Clamp(_config.FloatIconSize, 1, 2);
+    private double IconScale => Math.Clamp(_config.FloatIconSize, 1, 2);
+    private double MainSize => BaseSize * IconScale;
+    private double MenuScale => UiScale.Factor * IconScale;
     internal const double Gap = 8;
 
     public static readonly string[] Actions = { "Capture", "Record", "Ocr", "Editor", "History", "AddPin", "TogglePins" };
@@ -211,6 +213,7 @@ public sealed class FloatButtonWindow : Window
     private readonly Border _plate;
     private readonly Grid _plateHost;
     private readonly StackPanel _items;
+    private readonly ScaleTransform _menuLayoutScale = new(1, 1);
     private readonly ScaleTransform _plateScale = new(1, 1);
     private readonly ScaleTransform _pressScale = new(1, 1); // pressed: the button gives a little
     private readonly Border _thumb;
@@ -319,21 +322,18 @@ public sealed class FloatButtonWindow : Window
         };
 
         _items = new StackPanel { Orientation = Orientation.Horizontal };
+        var menuFace = PlateFace(_items, vertical: false);
+        menuFace.LayoutTransform = _menuLayoutScale; // size the face, not the independent shadow effect
         _plate = new Border
         {
-            Child = PlateFace(_items, vertical: false),
+            Child = menuFace,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Hidden, // keeps its room: the window does not change size when it opens
             RenderTransform = _plateScale
         };
         // Room for every button, whatever is shown: changing the row in the settings never resizes the window
         // (a resize moved the button for a frame — it flickered left and right).
-        _plateHost = new Grid
-        {
-            Width = Actions.Length * 30 + 10 + Gap,
-            LayoutTransform = UiScale.Transform, // as big as the annotation bar (工具栏大小)
-            Children = { _plate }
-        };
+        _plateHost = new Grid { Children = { _plate } };
         UiScale.Changed += OnUiScaleChanged;
         _row = new StackPanel { Orientation = Orientation.Horizontal };
         _root = new Grid { Children = { _row }, Opacity = 0 }; // fades in once it is in place (no jump on the first frame)
@@ -629,6 +629,7 @@ public sealed class FloatButtonWindow : Window
         _main.Height = MainSize;
         _main.CornerRadius = new CornerRadius(MainSize / 2);
         _icon.Opacity = Math.Clamp(_config.FloatIconOpacity, 0.2, 1);
+        UpdateMenuSize();
         ApplyShadow();
         if (_row.Children.Count == 0)
         {
@@ -680,12 +681,27 @@ public sealed class FloatButtonWindow : Window
         return Color.FromRgb(0x6A, 0x6A, 0x6A);
     }
 
+    private void UpdateMenuSize()
+    {
+        var scale = MenuScale;
+        _menuLayoutScale.ScaleX = _menuLayoutScale.ScaleY = scale;
+        _plateHost.Width = (Actions.Length * 30 + 10 + Gap) * scale;
+        SetMenuGap();
+    }
+
+    private void SetMenuGap()
+    {
+        // The gap is part of the hoverable plate, and scales with the icons in both directions.
+        var gap = Gap * MenuScale;
+        _plate.Padding = _panelLeft ? new Thickness(0, 0, gap, 0) : new Thickness(gap, 0, 0, 0);
+    }
+
     /// <summary>The row in order for the side the panel opens to.</summary>
     private void Arrange(bool panelLeft)
     {
         _panelLeft = panelLeft;
         _row.Children.Clear();
-        _plate.Padding = panelLeft ? new Thickness(0, 0, Gap, 0) : new Thickness(Gap, 0, 0, 0); // inside: the gap takes the mouse when open
+        SetMenuGap();
         _plate.HorizontalAlignment = panelLeft ? HorizontalAlignment.Right : HorizontalAlignment.Left; // next to the button
         _plate.RenderTransformOrigin = new Point(panelLeft ? 1 : 0, 0.5);
         if (panelLeft)
@@ -782,7 +798,7 @@ public sealed class FloatButtonWindow : Window
     private void PlaceQuickTray()
     {
         var anchor = MainPixelBounds();
-        _quickTray?.Show(_handle, anchor, WorkingArea(anchor), VisualTreeHelper.GetDpi(_main));
+        _quickTray?.Show(_handle, anchor, WorkingArea(anchor), VisualTreeHelper.GetDpi(_main), MenuScale);
     }
 
     private void Collapse() => Collapse(animate: false);
@@ -1095,7 +1111,11 @@ public sealed class FloatButtonWindow : Window
         return (work.Right - offset, work.Bottom - offset);
     }
 
-    private void OnUiScaleChanged() => Dispatcher.BeginInvoke(Place, DispatcherPriority.Loaded);
+    private void OnUiScaleChanged() => Dispatcher.BeginInvoke(() =>
+    {
+        UpdateMenuSize();
+        Place();
+    }, DispatcherPriority.Loaded);
 
     private void OnDisplayChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(() => MoveTo(_centerX, _centerY, keepInside: true), DispatcherPriority.Background);

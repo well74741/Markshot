@@ -143,6 +143,28 @@ static class QuickTrayTest
             Pump(135);
             Check(window.IsExpanded && Prop<bool>(tray, "IsOpen") && IsWindowVisible(handle),
                 "quick reentry interrupts the old fold without hiding the reopened panes");
+
+            var horizontalFace = (FrameworkElement)Field<Border>(window, "_plate").Child;
+            Size HorizontalSize() => new Rect(horizontalFace.PointToScreen(new Point()),
+                horizontalFace.PointToScreen(new Point(horizontalFace.ActualWidth, horizontalFace.ActualHeight))).Size;
+            var horizontalSize = HorizontalSize();
+            config.FloatIconSize = 1.5;
+            window.ApplyLook();
+            Pump(120);
+            var scaledAnchor = (Rect)Call(window, "MainPixelBounds");
+            var scaledVertical = Prop<Rect>(tray, "FaceBounds");
+            var scaledHorizontal = HorizontalSize();
+            Check(window.IsExpanded && Prop<bool>(tray, "IsOpen") &&
+                Math.Abs(scaledHorizontal.Width - horizontalSize.Width * 1.5) <= 2 &&
+                Math.Abs(scaledHorizontal.Height - horizontalSize.Height * 1.5) <= 2 &&
+                Math.Abs(scaledVertical.Width - face.Width * 1.5) <= 2 && Math.Abs(scaledVertical.Height - face.Height * 1.5) <= 2,
+                "icon sizing updates both menu plates while they are open");
+            Check(Math.Abs(scaledAnchor.Left + scaledAnchor.Width / 2 - anchor.Left - anchor.Width / 2) <= 1 &&
+                Math.Abs(scaledVertical.Left + scaledVertical.Width / 2 - scaledAnchor.Left - scaledAnchor.Width / 2) <= 1,
+                "resizing keeps the icon fixed and the vertical menu centered on it");
+            config.FloatIconSize = 1;
+            window.ApplyLook();
+            Pump(120);
             Call(window, "PreviewShadow", (25d, "#101325", 0.6d));
             Pump(120);
             var effect = window.IconImage.Effect;
@@ -252,6 +274,19 @@ static class QuickTrayTest
         answer.SetValue(window, (Func<int>)(() => { asked = true; return 1; }));
         try
         {
+            var autoStart = (ToggleButton)window.FindName("AutoStartCheck");
+            var autoStartRow = (Panel)autoStart.Parent;
+            var appearance = (Grid)autoStartRow.Parent;
+            var hint = appearance.Children.OfType<TextBlock>().Single(label => label.Text.StartsWith("选择后即时预览", StringComparison.Ordinal));
+            Check(autoStart is not CheckBox && ReferenceEquals(autoStart.Style, window.FindResource("Switch")) &&
+                autoStart.LayoutTransform is ScaleTransform { ScaleX: 0.85, ScaleY: 0.85 } &&
+                Grid.GetRow(autoStartRow) > Grid.GetRow(hint) &&
+                appearance.Children.OfType<TextBlock>().Any(label => label.Text == "开机自启" && Grid.GetRow(label) == Grid.GetRow(autoStartRow)),
+                "Windows startup uses a compact standard switch below the Appearance preview hint");
+            var startup = autoStart.IsChecked;
+            autoStart.IsChecked = startup != true; // exercise the draft only; never use the real startup writer in this suite
+            Check(window.HasUnsavedChanges, "switching startup requires saving settings");
+            autoStart.IsChecked = startup;
             Check(LabelFor(floatSwitch) == "悬浮按钮" && LabelFor(shortcutSwitch) == "快捷方式" &&
                 ReferenceEquals(shortcutSwitch.Parent, settingsGrid) && Grid.GetColumn(floatSwitch) == 2 && Grid.GetColumn(shortcutSwitch) == 2 &&
                 settingsGrid.Children.OfType<ToggleButton>().Count() == 2,

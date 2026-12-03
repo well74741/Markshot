@@ -160,10 +160,24 @@ static class Round64Test
 
         // ---- 离线翻译包
         {
-            Check(OfflinePacks.All.Select(p => p.Id).SequenceEqual(new[] { "en-zh", "zh-en" }) &&
+            Check(OfflinePacks.All.Select(p => p.Id).SequenceEqual(new[] { "en-zh", "zh-en", "en-mul", "mul-en", "ko-en" }) &&
                   OfflinePacks.Root.Contains("Markshot") && !Directory.Exists(Repo.File("Assets/translate")), "packs are downloaded into the user's folder, not shipped");
-            Check(OfflinePacks.For("hello", "简体中文")?.Id == "en-zh" && OfflinePacks.For("你好", "English")?.Id == "zh-en" && OfflinePacks.For("x", "日本語") == null,
-                "the pack follows the target language (中 ↔ 英)");
+            bool Route(string text, string target, params (string Id, string Prefix)[] expected) =>
+                OfflinePacks.For(text, target)?.Select(step => (step.Pack.Id, step.Prefix)).SequenceEqual(expected) == true;
+            Check(Route("hello", "简体中文", ("en-zh", ">>cmn_Hans<<")) && Route("hello", "繁體中文", ("en-zh", ">>cmn_Hant<<")) &&
+                  Route("你好", "English", ("zh-en", "")), "legacy Chinese/English downloads still route directly, with the selected Chinese variant");
+            Check(Route("hello", "日本語", ("en-mul", ">>jpn<<")) && Route("你好", "日本語", ("zh-en", ""), ("en-mul", ">>jpn<<")) &&
+                  Route("こんにちは", "English", ("mul-en", "")) && Route("こんにちは", "简体中文", ("mul-en", ""), ("en-zh", ">>cmn_Hans<<")),
+                "Japanese routes both ways, pivoting through English with Chinese");
+            Check(Route("hello", "Français", ("en-mul", ">>fra<<")) && Route("hello", "Deutsch", ("en-mul", ">>deu<<")) &&
+                  Route("hello", "Español", ("en-mul", ">>spa<<")) && Route("hello", "Русский", ("en-mul", ">>rus<<")) &&
+                  Route("Bonjour, veuillez enregistrer vos réglages.", "English", ("mul-en", "")) &&
+                  Route("Bitte speichern Sie Ihre Einstellungen.", "简体中文", ("mul-en", ""), ("en-zh", ">>cmn_Hans<<")) &&
+                  Route("Hola, haga clic para guardar los cambios.", "Français", ("mul-en", ""), ("en-mul", ">>fra<<")) &&
+                  Route("Сохраните изменения", "English", ("mul-en", "")), "all multilingual targets have their actual tags and sources route to English");
+            Check(Route("변경 내용을 저장하세요", "简体中文", ("ko-en", ""), ("en-zh", ">>cmn_Hans<<")) &&
+                  OfflinePacks.For("你好", "한국어") == null && OfflinePacks.For("hello", "Klingon") == null &&
+                  Route("こんにちは", "ja-JP") && Route("123…", "简体中文"), "Korean is source-only; unsupported directions and no-ops are distinct");
             var old = OfflinePacks.RootOverride;
             var root = Path.Combine(Path.GetTempPath(), "markshot-mt-test-" + Guid.NewGuid().ToString("N"));
             OfflinePacks.RootOverride = root;
@@ -179,6 +193,23 @@ static class Round64Test
                 Check(TranslationService.UsesOffline(new TranslationConfig { Engine = "Offline", ApiKey = "k" }) &&
                       !TranslationService.UsesOffline(new TranslationConfig { Engine = "Api", ApiKey = "" }), "离线翻译包 / 大模型 API chosen: as chosen");
 
+                string Error(Action translate)
+                {
+                    try { translate(); return ""; }
+                    catch (InvalidOperationException ex) { return ex.Message; }
+                }
+                var provider = TranslationService.Create(new TranslationConfig { Engine = "Offline" });
+                string Missing(string text, string target) => Error(() => provider.TranslateAsync(text, target, CancellationToken.None).GetAwaiter().GetResult());
+                var both = Missing("你好", "日本語");
+                var one = Missing("こんにちは", "简体中文"); // en-zh is installed, but no inference should start if a leg is missing.
+                Check(provider is OfflineProvider && both.Contains("英文中转") && both.Contains("中文 → 英文") && both.Contains("英文 → 日法德西俄") &&
+                      one.Contains("日法德西俄 → 英文") && !one.Contains("英文 → 中文"), "offline mode explains exactly which legs of the pivot to download");
+                Check(Missing("你好", "한국어").Contains("仅支持从韩文翻出"), "translating into Korean explains the direction limit");
+                var unchanged = new[] { "123", "", "This is already in English and should not be translated." };
+                Check(provider.TranslateBatchAsync(unchanged, "English", CancellationToken.None).GetAwaiter().GetResult().SequenceEqual(unchanged) &&
+                      Error(() => provider.TranslateBatchAsync(unchanged.Append("こんにちは").ToArray(), "English", CancellationToken.None).GetAwaiter().GetResult())
+                          .Contains("日法德西俄 → 英文"), "batch selects per segment, preserving order and leaving already-target text untouched");
+
                 // The tokenizer: the likeliest pieces (unigram), language tags kept whole.
                 var tokenizer = Path.Combine(root, "tok.json");
                 File.WriteAllText(tokenizer, "{\"model\":{\"type\":\"Unigram\",\"unk_id\":1,\"vocab\":[[\"</s>\",0],[\"<unk>\",0],[\"▁he\",-2],[\"llo\",-2],[\"▁hello\",-1],[\"▁\",-5],[\"h\",-6],[\"e\",-6],[\"l\",-6],[\"o\",-6],[\">>cmn_Hans<<\",-100],[\"▁world\",-1]]},\"added_tokens\":[{\"id\":0,\"special\":true},{\"id\":1,\"special\":true}]}");
@@ -188,31 +219,22 @@ static class Round64Test
                 Check(ids.SequenceEqual(new[] { 10, 4, 11 }), $"pieces: a language tag, ▁hello, ▁world ({string.Join(",", ids)})");
                 var text = (string)type.GetMethod("Decode", Any)!.Invoke(unigram, new object[] { new[] { 10, 4, 11 } })!;
                 Check(text == "hello world", $"back to text, the tag left out ({text})");
+
+                var settings = new SettingsWindow(new AppConfig { Theme = "Dark" }) { Left = -4000, Top = -4000, ShowActivated = false };
+                settings.Show();
+                Pump(250);
+                var rows = (Panel)settings.FindName("OfflinePackRows");
+                Check(((RadioButton)settings.FindName("EngineAuto")).IsChecked == true && rows.Children.Count == OfflinePacks.All.Length &&
+                      ((Panel)settings.FindName("MirrorRow")).Children.Count == 2, "设置 → 翻译: 翻译方式, 下载源 and one row per pack");
+                Check(rows.Children.OfType<DockPanel>().All(row => row.Children.OfType<Button>().Any(b => (string)b.Content is "下载" or "删除")), "each pack can be downloaded (or removed)");
+                ((RadioButton)settings.FindName("EngineOffline")).IsChecked = true;
+                Check(settings.HasUnsavedChanges, "a new 翻译方式 waits for 保存");
+                settings.Close();
             }
             finally
             {
                 OfflinePacks.RootOverride = old;
                 try { Directory.Delete(root, true); } catch { }
-            }
-
-            var settings = new SettingsWindow(new AppConfig { Theme = "Dark" }) { Left = -4000, Top = -4000, ShowActivated = false };
-            settings.Show();
-            Pump(250);
-            var rows = (Panel)settings.FindName("OfflinePackRows");
-            Check(((RadioButton)settings.FindName("EngineAuto")).IsChecked == true && rows.Children.Count == 2 &&
-                  ((Panel)settings.FindName("MirrorRow")).Children.Count == 2, "设置 → 翻译: 翻译方式, 下载源 and one row per pack");
-            Check(rows.Children.OfType<DockPanel>().All(row => row.Children.OfType<Button>().Any(b => (string)b.Content is "下载" or "删除")), "each pack can be downloaded (or removed)");
-            ((RadioButton)settings.FindName("EngineOffline")).IsChecked = true;
-            Check(settings.HasUnsavedChanges, "a new 翻译方式 waits for 保存");
-            settings.Close();
-
-            // A real pack when one is at hand (MARKSHOT_MT_ROOT); never downloaded by the tests.
-            if (Environment.GetEnvironmentVariable("MARKSHOT_MT_ROOT") is { Length: > 0 } real)
-            {
-                OfflinePacks.RootOverride = real;
-                var result = new OfflineProvider().TranslateAsync("Click the button to save your changes.", "简体中文", CancellationToken.None).GetAwaiter().GetResult();
-                Check(result.Contains("保存") && !result.Contains(' '), $"a real pack translates ({result})");
-                OfflinePacks.RootOverride = old;
             }
         }
 

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Markshot.Services;
 
 public interface ITranslationProvider
@@ -68,10 +70,17 @@ public sealed class OpenAiCompatibleProvider : ITranslationProvider
         var target = string.IsNullOrWhiteSpace(targetLanguage) ? _config.TargetLanguage : targetLanguage;
         var systemPrompt =
             $"You translate text extracted from a screenshot into {target}. " +
-            "The user sends a JSON array of strings; each string is an independent paragraph or UI label. " +
+            "The user sends a JSON array of strings: lines, paragraphs, UI labels or table cells. " +
+            "Use neighboring items for context where helpful, but keep each item's content in its own entry. " +
             "Reply with ONLY a JSON array of strings: the same length, the same order, one translation per item. " +
             "Never merge, split, drop or explain items. Keep numbers, URLs, code, file names and product names as they are. " +
             $"If an item is already in {target} or cannot be translated, return it unchanged.";
+        if (!string.IsNullOrWhiteSpace(_config.SystemPrompt))
+        {
+            systemPrompt = _config.SystemPrompt.Replace("{target}", target, StringComparison.OrdinalIgnoreCase) +
+                "\n\nFor this batch, use the following input and output format:\n" + systemPrompt;
+        }
+
         var reply = await CompleteAsync(
             systemPrompt, JsonSerializer.Serialize(segments, BatchJson), cancellationToken);
 
@@ -190,4 +199,73 @@ public sealed class OpenAiCompatibleProvider : ITranslationProvider
 
     private static string Truncate(string value, int length) =>
         value.Length <= length ? value : value[..length] + "…";
+}
+
+/// <summary>Translates the editable OCR text, keeping its line layout and tab-separated columns.</summary>
+public static class OcrTranslation
+{
+    private const int BatchSize = 24;
+    private static readonly Regex ListMarker = new(
+        @"^(?:[•◦▪●○‣①-⑳]\s*|[-+*–—]\s+|(?:\d+|[A-Za-z])[.)．](?:\s+|$|(?=[ぁ-ヿ㐀-鿿가-힣]))|" +
+        @"(?:\d+|[一二三四五六七八九十百]+)、\s*|[（(](?:\d+|[A-Za-z]|[一二三四五六七八九十百]+)[）)]\s*)");
+    private static readonly Regex SlotBreak = new(@"\s*[\t-\r\u0085\p{Zl}\p{Zp}]\s*", RegexOptions.NonBacktracking);
+
+    public static async Task<string> TranslateAsync(
+        ITranslationProvider provider, string text, string targetLanguage, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        // OcrDocument.Text already encodes rows, paragraph gaps, indents and tables; start from the user's edits to it.
+        var rows = text.ReplaceLineEndings("\n").Split('\n').Select(line => line.Split('\t')).ToArray();
+        var segments = new List<(string[] Row, int Column, int PrefixLength, string Text)>();
+        foreach (var row in rows)
+        {
+            for (var column = 0; column < row.Length; column++)
+            {
+                var cell = row[column];
+                var content = cell.TrimStart();
+                var prefixLength = cell.Length - content.Length;
+                if (column == 0)
+                {
+                    // Only the start of a row gets list treatment, not a cell value in another column.
+                    prefixLength += ListMarker.Match(content).Length;
+                }
+
+                content = cell[prefixLength..].TrimEnd();
+                if (content.EnumerateRunes().Any(Rune.IsLetter))
+                {
+                    segments.Add((row, column, prefixLength, content));
+                }
+            }
+        }
+
+        foreach (var batch in segments.Chunk(BatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var translated = batch.Length > 1
+                ? await provider.TranslateBatchAsync(batch.Select(segment => segment.Text).ToArray(), targetLanguage, cancellationToken)
+                    .ConfigureAwait(false)
+                : null;
+            for (var i = 0; i < batch.Length; i++)
+            {
+                var (row, column, prefixLength, source) = batch[i];
+                // Without a valid batch shape, don't try to match translations to rows/cells by guessing.
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = translated?.Count == batch.Length ? translated[i]
+                    : await provider.TranslateAsync(source, targetLanguage, cancellationToken).ConfigureAwait(false);
+                var value = SlotBreak.Replace(result ?? "", " ").Trim();
+                if (value.Length != 0)
+                {
+                    row[column] = row[column][..prefixLength] + value;
+                }
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return string.Join(Environment.NewLine, rows.Select(row => string.Join('\t', row)));
+    }
 }

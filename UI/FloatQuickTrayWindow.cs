@@ -80,10 +80,10 @@ internal sealed class FloatQuickTrayWindow : IDisposable
         _shadowMargin = margin;
     }
 
-    internal bool Show(IntPtr owner, Rect anchor, Rect work, DpiScale dpi)
+    internal bool Show(IntPtr owner, Rect anchor, Rect work, DpiScale dpi, double menuScale)
     {
         if (!HasItems || owner == IntPtr.Zero || anchor.IsEmpty) return false;
-        var placement = PlaceAt(anchor, work, _items.Children.Count, dpi, UiScale.Factor, _shadowMargin);
+        var placement = PlaceAt(anchor, work, _items.Children.Count, dpi, menuScale, _shadowMargin);
         if (IsOpen && _placement == placement) return true;
 
         // Do not move a folding layered window with old pixels still in its surface. A new surface at the

@@ -52,10 +52,12 @@
                    MouseLeave="Input_MouseLeave" />
 
         <Canvas x:Name="UiLayer">
-            <Border x:Name="Hint" Background="{DynamicResource T_CC1C1C1C}" BorderBrush="{DynamicResource T_33FFFFFF}" BorderThickness="1"
-                    CornerRadius="7" Padding="16,9" IsHitTestVisible="False">
-                <TextBlock x:Name="HintText" Text="拖拽选择区域　·　右键拖动手绘截图（Shift 直线）　·　点击窗口 / 元素直接选中　·　R 上次区域　·　双击复制　·　Esc 取消"
-                           Foreground="{DynamicResource T_FFEDEDED}" FontSize="13" />
+            <Border x:Name="Hint" IsHitTestVisible="False">
+                <Border x:Name="HintCard" Background="{DynamicResource T_CC1C1C1C}" BorderBrush="{DynamicResource T_33FFFFFF}" BorderThickness="1"
+                        CornerRadius="7" Padding="16,9">
+                    <TextBlock x:Name="HintText" Text="拖拽选择区域　·　右键拖动手绘截图（Shift 直线）　·　点击窗口 / 元素直接选中　·　R 上次区域　·　双击复制　·　Esc 取消"
+                               Foreground="{DynamicResource T_FFEDEDED}" FontSize="13" />
+                </Border>
             </Border>
 
             <!-- What the wheel just did to the automatic frame. -->

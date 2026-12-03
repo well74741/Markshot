@@ -679,8 +679,11 @@
                                 <TextBlock Grid.Row="4" Text="翻译包" Style="{StaticResource RowLabel}" VerticalAlignment="Top" Margin="0,6,0,0" />
                                 <StackPanel Grid.Row="4" Grid.Column="1" x:Name="OfflinePackRows" />
                             </Grid>
-                            <TextBlock Style="{StaticResource Hint}" Margin="84,10,0,0" TextWrapping="Wrap"
-                                       Text="本机运行，无需网络；中 ↔ 英，每个约 120 MB，按需下载。" />
+                            <StackPanel Margin="84,10,0,0">
+                                <TextBlock Style="{StaticResource Hint}" Text="下载后在本机运行；韩语仅可作为原文。" />
+                                <TextBlock Style="{StaticResource Hint}" Text="两端均非英语时经英语中转，需下载对应的两个包。" />
+                                <TextBlock Style="{StaticResource Hint}" Text="原文语种自动判断；太短或混合语种时可能误判。" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -760,6 +763,9 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="10" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="10" />
+                                    <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="主题" Style="{StaticResource RowLabel}" />
                                 <Border Grid.Column="1" Background="{DynamicResource T_FF2A2A2A}" CornerRadius="5" Padding="2" HorizontalAlignment="Left">
@@ -783,9 +789,20 @@
                                                      Content="大" Checked="UiSize_Checked" />
                                     </StackPanel>
                                 </Border>
+                                <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                                           Text="选择后即时预览，点“保存”生效。" />
+                                <TextBlock Grid.Row="5" Text="开机自启" Style="{StaticResource RowLabel}" />
+                                <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal">
+                                    <ToggleButton x:Name="AutoStartCheck" Style="{StaticResource Switch}" Width="36" VerticalAlignment="Center"
+                                                  AutomationProperties.Name="登录 Windows 后自动启动 Markshot">
+                                        <ToggleButton.LayoutTransform>
+                                            <ScaleTransform ScaleX="0.85" ScaleY="0.85" />
+                                        </ToggleButton.LayoutTransform>
+                                    </ToggleButton>
+                                    <TextBlock Text="登录 Windows 后自动启动 Markshot" Margin="10,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource T_FFE0E0E0}" FontSize="12.5" />
+                                </StackPanel>
                             </Grid>
-                            <TextBlock Style="{StaticResource Hint}" Margin="84,8,0,0" TextWrapping="Wrap"
-                                       Text="选择后即时预览，点“保存”生效。" />
                         </StackPanel>
                     </Border>
 
@@ -992,8 +1009,6 @@
                                       Content="复制时附带 PNG 文件（可粘贴到文件夹）" />
                             <CheckBox x:Name="AskOpenFolderCheck" Margin="84,8,0,0" Foreground="{DynamicResource T_FFD8D8D8}" FontSize="12"
                                       Content="保存图片后询问是否打开所在文件夹" />
-                            <CheckBox x:Name="AutoStartCheck" Margin="84,8,0,0" Foreground="{DynamicResource T_FFD8D8D8}" FontSize="12"
-                                      Content="开机自动启动 Markshot" />
                         </StackPanel>
                     </Border>
 

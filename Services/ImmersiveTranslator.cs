@@ -20,7 +20,7 @@ public static class ImmersiveTranslator
     private const int BatchChars = 2400;
     private const int Parallel = 3;
 
-    private static readonly Dictionary<(string Target, string Text), string> Cache = new();
+    private static readonly Dictionary<(bool Offline, string Target, string Text), string> Cache = new();
     private static readonly object CacheGate = new();
 
     /// <summary>
@@ -104,17 +104,21 @@ public static class ImmersiveTranslator
         target ??= string.IsNullOrWhiteSpace(App.Config.Translation.TargetLanguage)
             ? "简体中文"
             : App.Config.Translation.TargetLanguage.Trim();
-        var source = DetectLanguage(string.Concat(blocks.Select(b => b.Text)));
-        if (switchWhenSame && LanguageLabel(target) == source)
+        var offline = TranslationService.UsesOffline(App.Config.Translation);
+        var recognized = string.Join(" ", blocks.Select(b => b.Text));
+        var source = offline ? OfflinePacks.SourceLabel(OfflinePacks.DetectSource(recognized)) : DetectLanguage(recognized);
+        string TargetLabel(string language) => offline && OfflinePacks.LanguageCode(language) is { } code
+            ? OfflinePacks.SourceLabel(code) : LanguageLabel(language);
+        if (switchWhenSame && TargetLabel(target) == source)
         {
             target = source == "中文" ? "English" : "简体中文";
         }
 
-        var targetLabel = LanguageLabel(target);
+        var targetLabel = TargetLabel(target);
 
         var pixels = ReadPixels(image);
         var paragraphs = GroupParagraphs(blocks.Select(b => Measure(pixels, b)).ToList())
-            .Where(p => NeedsTranslation(p.Text, target))
+            .Where(p => offline ? OfflinePacks.NeedsTranslation(p.Text, target) : NeedsTranslation(p.Text, target))
             .ToList();
         if (paragraphs.Count == 0)
         {
@@ -129,7 +133,7 @@ public static class ImmersiveTranslator
         {
             lock (CacheGate)
             {
-                if (Cache.TryGetValue((target, paragraphs[i].Text), out var cached))
+                if (Cache.TryGetValue((offline, target, paragraphs[i].Text), out var cached))
                 {
                     translations[i] = cached;
                     continue;
@@ -144,7 +148,7 @@ public static class ImmersiveTranslator
         var current = done > 0 ? Render(image, pixels, paragraphs, translations) : image;
         progress?.Report(new Update(current, $"正在翻译 {done}/{total}…", false, done, total, source, targetLabel));
 
-        var provider = TranslationService.Create(App.Config.Translation);
+        ITranslationProvider provider = offline ? new OfflineProvider() : new OpenAiCompatibleProvider(App.Config.Translation);
         var gate = new SemaphoreSlim(Parallel);
         var renderGate = new object();
         Exception? firstError = null;
@@ -168,7 +172,7 @@ public static class ImmersiveTranslator
                     {
                         var text = results[k].Trim();
                         translations[batch[k]] = text;
-                        Cache[(target, paragraphs[batch[k]].Text)] = text;
+                        Cache[(offline, target, paragraphs[batch[k]].Text)] = text;
                     }
                 }
 
