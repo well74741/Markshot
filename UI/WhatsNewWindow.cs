@@ -7,7 +7,7 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
-        ("0.8.91", new[]
+        ("0.8.92", new[]
         {
             "原位翻译跟随倾斜文字的排版：按 OCR 识别出的行方向覆盖原文并画入译文，原图不旋转",
         }),

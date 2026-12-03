@@ -21,11 +21,11 @@ static class TiltedTranslationTest
     {
         CheckTilt(20);
         CheckTilt(-20);
-        CheckLocalOcr();
         Console.WriteLine("ALL PASS");
     }
 
-    static void CheckLocalOcr()
+    // Explicit smoke test for a build with the local OCR models installed. CI's test build does not bundle them.
+    public static void RunLocalOcr()
     {
         const int width = 430, height = 220, angle = 18;
         var visual = new DrawingVisual();
@@ -73,6 +73,7 @@ static class TiltedTranslationTest
         png.Frames.Add(BitmapFrame.Create(comparison));
         using var file = File.Create("tilted-translation-comparison.png");
         png.Save(file);
+        Console.WriteLine("ALL PASS");
     }
 
     static void CheckTilt(int degrees)
