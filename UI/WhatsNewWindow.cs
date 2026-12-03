@@ -7,7 +7,7 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
-        ("0.8.88", new[]
+        ("0.8.89", new[]
         {
             "截图时鼠标移到提示卡片下沿高度或更高，当前屏幕的快捷键提示会渐隐；离开后渐显",
             "悬浮图标尺寸同时控制横向菜单和竖向「快捷方式」菜单",

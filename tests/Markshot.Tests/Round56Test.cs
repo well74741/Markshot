@@ -160,8 +160,9 @@ static class Round56Test
         // ---- the floating button and others, by their source
         {
             var floatSource = Source("UI/FloatButtonWindow.cs");
-            Check(floatSource.Contains("LayoutTransform = UiScale.Transform") && floatSource.Contains("Left = x / dpi.DpiScaleX"),
-                "the row follows 工具栏大小; the button moves by Left / Top (no flash on the path)");
+            // quicktray verifies the actual menu sizes with the toolbar and icon factors applied together.
+            Check(floatSource.Contains("Left = x / dpi.DpiScaleX") && floatSource.Contains("Top = y / dpi.DpiScaleY"),
+                "the floating button moves by Left / Top (no flash on the path)");
             Check(Source("UI/OverlayWindow.xaml.cs").Contains("Native.ForceForeground(handle)"), "the capture takes the keyboard (Esc) also after a click on the floating button");
             Check(Source("UI/ImageEditorWindow.cs").Contains("_waitingPin?.CloseImmediately();"), "清空图片 does not put the pin back");
             Check(Source("UI/Recording/RecordBarWindow.xaml.cs").Contains("message == 0x0005 /* WM_SIZE */"), "the recorder bar's rounded region follows its real size");

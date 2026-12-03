@@ -162,6 +162,23 @@ static class QuickTrayTest
             Check(Math.Abs(scaledAnchor.Left + scaledAnchor.Width / 2 - anchor.Left - anchor.Width / 2) <= 1 &&
                 Math.Abs(scaledVertical.Left + scaledVertical.Width / 2 - scaledAnchor.Left - scaledAnchor.Width / 2) <= 1,
                 "resizing keeps the icon fixed and the vertical menu centered on it");
+            var previousUiScale = UiScale.Factor;
+            var previousUiSize = previousUiScale switch { UiScale.Large => "Large", UiScale.Medium => "Medium", _ => "Small" };
+            try
+            {
+                UiScale.Apply(previousUiSize == "Large" ? "Small" : "Large");
+                Pump(120);
+                var ratio = UiScale.Factor / previousUiScale;
+                var resizedVertical = Prop<Rect>(tray, "FaceBounds");
+                var resizedHorizontal = HorizontalSize();
+                // Test the main icon's DIP size: rounding the two screen edges independently
+                // can change the pixel width by a pixel when the larger pane is laid out beside it.
+                Check(Math.Abs(resizedHorizontal.Width - scaledHorizontal.Width * ratio) <= 2 &&
+                    Math.Abs(resizedVertical.Height - scaledVertical.Height * ratio) <= 2 &&
+                    Field<Border>(window, "_main").Width == FloatButtonWindow.BaseSize * config.FloatIconSize,
+                    $"the toolbar size factor applies to both menus without rescaling the main icon (horizontal {resizedHorizontal.Width:0.0}/{scaledHorizontal.Width * ratio:0.0}, vertical {resizedVertical.Height:0.0}/{scaledVertical.Height * ratio:0.0})");
+            }
+            finally { UiScale.Apply(previousUiSize); }
             config.FloatIconSize = 1;
             window.ApplyLook();
             Pump(120);
