@@ -69,7 +69,7 @@ static class Round57Test
             Check(!settings.IsVisible && File.ReadAllText(AppConfig.ConfigPath).Contains("\"CaptureHotkey\": \"F1\""), "saved, and the window closes (the app reopens it)");
         }
 
-        // ---- the floating button: 添加贴图 in its row and menu; 粘贴剪贴板 / 关闭所有贴图 in the menu
+        // ---- the floating button: 添加贴图 in its row and menu; 贴图剪贴板 / 关闭所有贴图 in the menu
         {
             var config = new AppConfig();
             var ran = new System.Collections.Generic.List<string>();
@@ -78,7 +78,12 @@ static class Round57Test
             Pump(200);
             Check(button.ShownActions.Last() == "AddPin", "the row ends with 添加贴图");
             var headers = (System.Collections.Generic.IReadOnlyList<string>)button.GetType().GetMethod("MenuHeaders", Any)!.Invoke(button, null)!;
-            Check(headers.Take(3).SequenceEqual(new[] { "添加贴图…", "粘贴剪贴板", "关闭所有贴图" }), "the menu: 添加贴图, 粘贴剪贴板, 关闭所有贴图 first");
+            Check(headers.Take(3).SequenceEqual(new[] { "添加贴图…", "贴图剪贴板", "关闭所有贴图" }), "the menu: 添加贴图, 贴图剪贴板, 关闭所有贴图 first");
+            var menu = (ContextMenu)button.GetType().GetMethod("BuildMenu", Any)!.Invoke(button, null)!;
+            var pinItem = menu.Items.OfType<MenuItem>().First(item => Equals(item.Header, "贴图剪贴板"));
+            pinItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Pump(30);
+            Check(ran.SequenceEqual(new[] { "PasteClipboard" }), "clicking 贴图剪贴板 dispatches the pin command");
             button.Close();
             var app = File.ReadAllText(Repo.File("App.xaml.cs"));
             Check(app.Contains("case \"AddPin\":") && app.Contains("Multiselect = true") && app.Contains("case \"PasteClipboard\":") && app.Contains("case \"CloseAllPins\":"),

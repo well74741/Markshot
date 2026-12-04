@@ -1414,7 +1414,7 @@ public sealed class FloatButtonWindow : Window
         }
 
         Add("添加贴图…", "AddPin");
-        Add("粘贴剪贴板", "PasteClipboard");
+        Add(ClipboardPinHistory.CommandLabel, "PasteClipboard");
         if (PinsClosedAll?.Invoke() == true)
         {
             Add("打开所有贴图", "OpenAllPins"); // the ones 关闭所有贴图 closed

@@ -40,7 +40,7 @@ public sealed class TrayService : IDisposable
             }
 
             Add("截图", capture, App.Config?.CaptureHotkey);
-            Add("贴图剪贴板", pin, App.Config?.PinHotkey);
+            Add(ClipboardPinHistory.CommandLabel, pin, App.Config?.PinHotkey);
             if (addPin != null)
             {
                 Add("添加贴图…", addPin);

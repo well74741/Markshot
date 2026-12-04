@@ -136,14 +136,12 @@ public partial class App : Application
         _hotkeys = new HotkeyManager();
         // Every picture copied (toolbar, menu, double-click, keys …) shows on the floating button.
         ClipboardService.ImageCopied += image => Dispatcher.BeginInvoke(() => NoteScreenshot(image));
-        // Pictures copied by any program show on the floating button too.
-        _clipboardWatch = AppConfig.PathOverride != null ? null : new ClipboardWatcher(() => // (not in the tests: the clipboard is the user's)
+        // Clipboard history is independent of whether the floating button can show a thumbnail.
+        if (AppConfig.PathOverride == null) // not in tests: the clipboard is the user's
         {
-            if (_float != null && Config.FloatButtonEnabled && Environment.TickCount64 - _lastShotNote > 700)
-            {
-                NoteScreenshot(ClipboardWatcher.ReadImage());
-            }
-        });
+            ClipboardService.PinImageCopied += RecordCopiedPinImage;
+            _clipboardWatch = new ClipboardWatcher(ObserveClipboardImage);
+        }
         Dispatcher.BeginInvoke(PrepareSpareOverlay, DispatcherPriority.ApplicationIdle); // the first capture opens quicker too
         AppConfig.Saved += () => Dispatcher.BeginInvoke(() =>
         {
@@ -906,13 +904,26 @@ public partial class App : Application
 
     public void PinFromClipboard()
     {
-        var image = ClipboardService.TryGetImage();
-        if (image != null)
+        if (!ClipboardService.TryReadPinImage(out var sequence, out var current))
         {
-            CreatePinAtCursor(image);
+            _tray?.ShowBalloon("暂时无法读取剪贴板", "剪贴板可能正由其他程序使用，请稍后再试。");
             return;
         }
 
+        if (current != null)
+        {
+            if (_clipboardPinHistory.Next(sequence, current, Environment.TickCount64) is { } image)
+            {
+                CreatePinAtCursor(image);
+            }
+            else
+            {
+                _tray?.ShowBalloon("最近复制的图片已贴完", "复制一张新图片，或稍后再从最新一张开始。");
+            }
+            return;
+        }
+
+        _clipboardPinHistory.ResetSeries();
         var text = ClipboardService.TryGetText();
         if (!string.IsNullOrWhiteSpace(text))
         {
@@ -921,7 +932,7 @@ public partial class App : Application
             return;
         }
 
-        _tray?.ShowBalloon("没有可贴的内容", "剪贴板中没有图片或文字。");
+        _tray?.ShowBalloon("没有可贴的内容", "剪贴板中没有可读取的图片或文字。");
     }
 
     public void ShowTranslation(BitmapSource image)
@@ -1122,6 +1133,30 @@ public partial class App : Application
 
     private long _lastShotNote = -10000;
     private ClipboardWatcher? _clipboardWatch;
+    private readonly ClipboardPinHistory _clipboardPinHistory = new();
+
+    private void RecordCopiedPinImage(uint sequence, BitmapSource image)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            _clipboardPinHistory.Remember(sequence, image);
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(() => _clipboardPinHistory.Remember(sequence, image), DispatcherPriority.Send);
+        }
+    }
+
+    private bool ObserveClipboardImage()
+    {
+        if (!ClipboardService.TryReadPinImage(out var sequence, out var image)) return false;
+        if (image != null)
+        {
+            _clipboardPinHistory.Remember(sequence, image);
+            NoteScreenshot(image); // preview can be throttled without losing clip history
+        }
+        return true;
+    }
 
     public void ToggleMouseThrough()
     {
@@ -1633,6 +1668,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        ClipboardService.PinImageCopied -= RecordCopiedPinImage;
+        _clipboardWatch?.Dispose();
         SaveRemembered();
         _hotkeys?.Dispose();
         _hotkeys = null;

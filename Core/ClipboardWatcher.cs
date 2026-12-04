@@ -11,77 +11,50 @@ public sealed class ClipboardWatcher : IDisposable
 {
     private const int WmClipboardUpdate = 0x031D;
     private readonly HwndSource _source;
-    private readonly Action _changed;
-    private bool _queued;
+    private readonly Func<bool> _changed;
+    private readonly DispatcherTimer _retry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
+    private bool _disposed;
 
-    public ClipboardWatcher(Action changed)
+    public ClipboardWatcher(Func<bool> changed)
     {
         _changed = changed;
+        _retry.Tick += (_, _) => ReadChange(allowRetry: false);
         _source = new HwndSource(new HwndSourceParameters("Markshot clipboard") { ParentWindow = new IntPtr(-3) /* HWND_MESSAGE */, Width = 0, Height = 0 });
         _source.AddHook(Hook);
-        AddClipboardFormatListener(_source.Handle);
+        if (!AddClipboardFormatListener(_source.Handle)) Log.Error("无法监听剪贴板变化");
     }
 
     private IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message == WmClipboardUpdate && !_queued)
+        if (message == WmClipboardUpdate && !_disposed)
         {
-            // A little later: the program may still be putting its formats there.
-            _queued = true;
-            var later = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-            later.Tick += (_, _) =>
-            {
-                later.Stop();
-                _queued = false;
-                try
-                {
-                    _changed();
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("剪贴板变化处理失败", ex);
-                }
-            };
-            later.Start();
+            // Outside the window hook, but without debouncing distinct writes into one thumbnail update.
+            _source.Dispatcher.BeginInvoke(() => ReadChange(allowRetry: true), DispatcherPriority.Send);
         }
 
         return IntPtr.Zero;
     }
 
-    /// <summary>The picture on the clipboard now (null: none, or it does not read).</summary>
-    public static BitmapSource? ReadImage()
+    private void ReadChange(bool allowRetry)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        _retry.Stop();
+        if (_disposed) return;
+        try
         {
-            try
-            {
-                if (!Clipboard.ContainsImage())
-                {
-                    return null;
-                }
-
-                var image = Clipboard.GetImage();
-                if (image is { PixelWidth: > 0, PixelHeight: > 0 })
-                {
-                    if (image.CanFreeze)
-                    {
-                        image.Freeze();
-                    }
-
-                    return image;
-                }
-            }
-            catch (Exception)
-            {
-                System.Threading.Thread.Sleep(30); // another program has it open for a moment
-            }
+            if (!_changed() && allowRetry) _retry.Start();
         }
-
-        return null;
+        catch (Exception ex)
+        {
+            Log.Error("剪贴板变化处理失败", ex);
+        }
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _retry.Stop();
+        if (_source.IsDisposed) return;
         RemoveClipboardFormatListener(_source.Handle);
         _source.Dispose();
     }

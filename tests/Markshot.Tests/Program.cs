@@ -86,6 +86,7 @@ static class Program
         if (mode == "ocr-translation-layout") OcrTranslationLayoutTest.Run();
         if (mode == "tilted-translation") TiltedTranslationTest.Run();
         if (mode == "tilted-translation-ocr") TiltedTranslationTest.RunLocalOcr();
+        if (mode == "clipboard-pin-history") ClipboardPinHistoryTest.Run();
         if (mode == "pen-canvas-sample") PenCanvasSampleRegression.Run();
         if (mode == "off-canvas-draw") OffCanvasDrawRegression.Run();
         if (mode == "quicktray") QuickTrayTest.Run();

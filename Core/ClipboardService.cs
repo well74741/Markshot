@@ -14,6 +14,9 @@ public static class ClipboardService
     /// <summary>A picture went to the clipboard (any copy: toolbar, menu, double-click, keys): the floating button shows it.</summary>
     public static event Action<BitmapSource>? ImageCopied;
 
+    // Captures our own successful writes even if the clipboard changes again before Windows notifies us.
+    internal static event Action<uint, BitmapSource>? PinImageCopied;
+
     /// <summary>Tests: text / table sinks and a simulated clipboard sequence, never the user's clipboard.</summary>
     public static Func<string, bool>? CopyTextOverride { get; set; }
     public static Func<string, string, bool>? CopyTablesOverride { get; set; }
@@ -114,6 +117,7 @@ public static class ClipboardService
                 if (TrySetRaw(dib, png, file, out var writtenSequence))
                 {
                     RememberCopy(digest, writtenSequence, file);
+                    PinImageCopied?.Invoke(writtenSequence, picture);
                     Log.Info($"复制图片 {image.PixelWidth}x{image.PixelHeight}：成功{(attempt > 0 ? $"（第 {attempt + 1} 次）" : "")}");
                     ImageCopied?.Invoke(image);
                     return true;
@@ -259,6 +263,63 @@ public static class ClipboardService
             Log.Error("读取剪贴板图片失败", ex);
             return null;
         }
+    }
+
+    /// <summary>Reads the current image and its sequence together. False means it couldn't be read reliably.</summary>
+    internal static bool TryReadPinImage(out uint sequence, out BitmapSource? image)
+    {
+        sequence = 0;
+        image = null;
+        try
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var before = Sequence;
+                var read = ReadPinImage(Clipboard.GetDataObject());
+                var after = Sequence;
+                if (before != after) continue; // Another write, or the owner just rendered a delayed format.
+                sequence = after;
+                image = read;
+                return true;
+            }
+        }
+        catch (ExternalException)
+        {
+            // The watcher can retry on its dispatcher timer, without sleeping in the window hook.
+        }
+        return false;
+    }
+
+    internal static BitmapSource? ReadPinImage(IDataObject? data)
+    {
+        if (data == null) return null;
+
+        // Some apps only offer the registered PNG format. Prefer it even alongside a bitmap to retain alpha.
+        if (data.GetDataPresent("PNG", autoConvert: false))
+        {
+            try
+            {
+                using var stream = data.GetData("PNG", autoConvert: false) switch
+                {
+                    byte[] bytes => new MemoryStream(bytes, writable: false),
+                    MemoryStream memory => memory,
+                    _ => null
+                };
+                if (stream != null)
+                {
+                    stream.Position = 0;
+                    var decoder = new PngBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    return Frozen(decoder.Frames[0]);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or FormatException or ArgumentException or NotSupportedException)
+            {
+                // A broken/unsupported PNG representation must not hide a usable native bitmap.
+            }
+        }
+
+        return data.GetData(DataFormats.Bitmap) is BitmapSource { PixelWidth: > 0, PixelHeight: > 0 } bitmap
+            ? Frozen(bitmap) : null;
     }
 
     public static string? TryGetText()
