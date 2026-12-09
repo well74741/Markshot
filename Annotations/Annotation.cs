@@ -42,6 +42,20 @@ public abstract class Annotation
 
     public double Opacity { get; set; } = 1.0;
 
+    // A colour grade changes the rendered paints, not the element's editable style or geometry.
+    private ImageAdjust? _elementAdjustment;
+    private ImageOps.ColourMap? _colourMap;
+    internal ImageAdjust? ElementAdjustment
+    {
+        get => _elementAdjustment;
+        set { _elementAdjustment = value; _colourMap = null; }
+    }
+
+    internal double ColourOpacity => Math.Clamp((ElementAdjustment?.Opacity ?? 100) / 100, 0, 1);
+    protected Color PaintColor => GradePaint(Color);
+    private protected Color GradePaint(Color paint) => ElementAdjustment is { } grade
+        ? (_colourMap ??= new ImageOps.ColourMap(grade)).Apply(paint) : paint;
+
     public double Rotation { get; set; }
 
     /// <summary>Not drawn meanwhile (the editor's overlay shows it while a box / warp is open).</summary>
@@ -388,7 +402,18 @@ public sealed class RectAnnotation : Annotation
 {
     public Rect Rect { get; set; }
 
-    public override bool HitContent(Point point, double tolerance)
+    public override bool HitContent(Point point, double tolerance) => HitRegion(point, tolerance, Fill);
+
+    internal bool HitOutline(Point point, double tolerance)
+    {
+        if (CornerRadius <= 0.5) return HitRegion(point, tolerance, fill: false);
+        if (!HitRegion(point, tolerance, fill: true)) return false;
+        var outline = new RectangleGeometry(Rect, CornerRadius, CornerRadius);
+        var pen = new Pen(Brushes.Black, Thickness + 2 * tolerance) { LineJoin = PenLineJoin.Round };
+        return outline.StrokeContains(pen, point);
+    }
+
+    private bool HitRegion(Point point, double tolerance, bool fill)
     {
         var reach = tolerance + Thickness / 2;
         var outer = Rect;
@@ -398,7 +423,7 @@ public sealed class RectAnnotation : Annotation
             return false;
         }
 
-        if (Fill)
+        if (fill)
         {
             return true;
         }
@@ -415,9 +440,9 @@ public sealed class RectAnnotation : Annotation
 
     public override void Draw(DrawingContext dc)
     {
-        var pen = new Pen(new SolidColorBrush(Color), Thickness) { LineJoin = PenLineJoin.Round };
+        var pen = new Pen(new SolidColorBrush(PaintColor), Thickness) { LineJoin = PenLineJoin.Round };
         var fill = Fill
-            ? new SolidColorBrush(Color)
+            ? new SolidColorBrush(PaintColor)
             : null;
 
         if (CornerRadius > 0.5)
@@ -442,7 +467,11 @@ public sealed class EllipseAnnotation : Annotation
 {
     public Rect Rect { get; set; }
 
-    public override bool HitContent(Point point, double tolerance)
+    public override bool HitContent(Point point, double tolerance) => HitRegion(point, tolerance, Fill);
+
+    internal bool HitOutline(Point point, double tolerance) => HitRegion(point, tolerance, fill: false);
+
+    private bool HitRegion(Point point, double tolerance, bool fill)
     {
         var reach = tolerance + Thickness / 2;
         var rx = Rect.Width / 2;
@@ -455,14 +484,14 @@ public sealed class EllipseAnnotation : Annotation
             return false;
         }
 
-        return Fill || !Within(rx - reach, ry - reach);
+        return fill || !Within(rx - reach, ry - reach);
     }
 
     public override void Draw(DrawingContext dc)
     {
-        var pen = new Pen(new SolidColorBrush(Color), Thickness);
+        var pen = new Pen(new SolidColorBrush(PaintColor), Thickness);
         var fill = Fill
-            ? new SolidColorBrush(Color)
+            ? new SolidColorBrush(PaintColor)
             : null;
         var center = new Point(Rect.X + Rect.Width / 2, Rect.Y + Rect.Height / 2);
         dc.DrawEllipse(fill, pen, center, Rect.Width / 2, Rect.Height / 2);
@@ -532,7 +561,7 @@ public sealed class ArrowAnnotation : Annotation
 
         var headLength = Math.Max(18, Thickness * 5.5);
         var headWidth = headLength * 0.78;
-        var brush = new SolidColorBrush(Color);
+        var brush = new SolidColorBrush(PaintColor);
         var perpendicular = new Vector(-unit.Y, unit.X);
         var headBase = End - unit * headLength;
         var tailHalf = Math.Max(Thickness * 0.9, 1.8);
@@ -563,7 +592,7 @@ public sealed class ArrowAnnotation : Annotation
     /// <summary>The other heads: an even shaft with an open or filled head (or one at each end).</summary>
     private void DrawStyled(DrawingContext dc, Vector unit, double length)
     {
-        var brush = new SolidColorBrush(Color);
+        var brush = new SolidColorBrush(PaintColor);
         var perpendicular = new Vector(-unit.Y, unit.X);
         if (Style == ArrowStyle.Open)
         {
@@ -662,7 +691,7 @@ public sealed class ArrowAnnotation : Annotation
         }
 
         geometry.Freeze();
-        dc.DrawGeometry(new SolidColorBrush(Color), null, geometry);
+        dc.DrawGeometry(new SolidColorBrush(PaintColor), null, geometry);
     }
 
     /// <summary>A bent arrow: the shaft follows the curve, each head points along it at its end.</summary>
@@ -675,7 +704,7 @@ public sealed class ArrowAnnotation : Annotation
         }
 
         var control = Curves.Control(Start, End, Bend);
-        var brush = new SolidColorBrush(Color);
+        var brush = new SolidColorBrush(PaintColor);
         var endUnit = Curves.Unit(End - control, End - Start);
         var startUnit = Curves.Unit(Start - control, Start - End);
         var both = Style == ArrowStyle.Double;
@@ -795,7 +824,7 @@ public sealed class LineAnnotation : Annotation
 
     public override void Draw(DrawingContext dc)
     {
-        var pen = new Pen(new SolidColorBrush(Color), Thickness)
+        var pen = new Pen(new SolidColorBrush(PaintColor), Thickness)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round
@@ -1046,9 +1075,8 @@ public class PenAnnotation : Annotation
             return;
         }
 
-        var baseColor = Highlight
-            ? Color.FromArgb(90, Color.R, Color.G, Color.B)
-            : Color;
+        var paint = PaintColor;
+        var baseColor = Highlight ? Color.FromArgb(90, paint.R, paint.G, paint.B) : paint;
 
         if (Pressures != null && Pressures.Count == Points.Count)
         {
@@ -1626,7 +1654,7 @@ public sealed class PolylineAnnotation : PenAnnotation
         }
 
         geometry.Freeze();
-        var pen = new Pen(new SolidColorBrush(Color), Thickness)
+        var pen = new Pen(new SolidColorBrush(PaintColor), Thickness)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round,
@@ -1939,7 +1967,7 @@ public sealed class TextAnnotation : Annotation
     /// <summary>With <see cref="Annotation.Fill"/> the text sits on a rounded label in <see cref="Annotation.Color"/>.</summary>
     public double Padding => Fill ? Math.Round(FontSize * 0.3, 1) : 0;
 
-    public Color TextColor => Fill ? ContrastOn(Color) : Color;
+    public Color TextColor => Fill ? ContrastOn(PaintColor) : PaintColor;
 
     /// <summary>字体 (a family installed on this computer); null = Microsoft YaHei UI.</summary>
     public string? FontName { get; set; }
@@ -1974,7 +2002,7 @@ public sealed class TextAnnotation : Annotation
             if (!box.IsEmpty)
             {
                 var radius = Math.Min(FontSize * 0.22, box.Height / 2);
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color), null, box, radius, radius);
+                dc.DrawRoundedRectangle(new SolidColorBrush(PaintColor), null, box, radius, radius);
             }
         }
 
@@ -1988,7 +2016,7 @@ public sealed class TextAnnotation : Annotation
         {
             var geometry = formatted.BuildGeometry(Position);
             // Stroke first and fill on top so the outline sits outside the glyphs.
-            dc.DrawGeometry(null, new Pen(new SolidColorBrush(StrokeColor), StrokeThickness * 2)
+            dc.DrawGeometry(null, new Pen(new SolidColorBrush(GradePaint(StrokeColor)), StrokeThickness * 2)
             {
                 LineJoin = PenLineJoin.Round
             }, geometry);
@@ -2090,7 +2118,7 @@ public sealed class NumberAnnotation : Annotation
 
     public override void Draw(DrawingContext dc)
     {
-        var ink = new SolidColorBrush(Color);
+        var ink = new SolidColorBrush(PaintColor);
         var outline = Outlined ? new Pen(Brushes.White, Math.Max(1.2, Radius * 0.1)) : null;
         if (Tail is { } tail && (tail - Center).Length > Radius * 1.3 + 8)
         {

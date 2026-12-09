@@ -1443,6 +1443,7 @@ public partial class OverlayWindow
             BrightFade.BeginAnimation(OpacityProperty, null);
             BrightFade.Visibility = Visibility.Collapsed;
         }
+        BrightFade.Source = null;
     }
 
     private void OnHoverFrame(object? sender, EventArgs e)

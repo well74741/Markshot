@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -97,16 +98,36 @@ static class Round62Test
             var button = new FloatButtonWindow(config, key => ran = key, () => { }, () => { }) { FullscreenOverride = () => false, PointerOnItOverride = () => true };
             button.Show();
             Pump(200);
+            void MainClick() => button.GetType().GetMethod("EndPress", Any)!.Invoke(button, new object[] { true });
+            MainClick();
+            Pump(100);
+            Check(ran == "Ocr", "a click still runs the action set in an existing config");
+            config.FloatClickAction = "Unknown";
+            MainClick();
+            Pump(100);
+            Check(ran == "Capture", "an unknown old click value still falls back to capture");
+
+            config.FloatClickAction = "None";
+            button.ApplyLook();
+            var main = (Border)button.GetType().GetField("_main", Any)!.GetValue(button)!;
+            Check(main.ToolTip is string tip && tip.StartsWith("单击：无", StringComparison.Ordinal) &&
+                  AutomationProperties.GetHelpText(button) == tip, "the floating button describes its no-op click");
             button.GetType().GetMethod("Expand", Any)!.Invoke(button, null);
             Pump(250);
-            button.GetType().GetMethod("Run", Any)!.Invoke(button, new object[] { "TogglePins" });
+            ran = "";
+            MainClick();
             Pump(150);
-            Check(ran == "TogglePins" && button.IsExpanded, "显示贴图 runs and the row stays open");
-            button.GetType().GetMethod("Run", Any)!.Invoke(button, new object[] { "Record" });
+            Check(ran == "" && button.IsExpanded && button.ShownActions.SequenceEqual(FloatButtonWindow.Actions) &&
+                  button.ShownActions.Count == 7, "无 dispatches nothing and leaves the original hover actions open");
+            var items = (Panel)button.GetType().GetField("_items", Any)!.GetValue(button)!;
+            void HoverClick(string key) => items.Children.OfType<Button>().Single(b => (string)b.Tag == key)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            HoverClick("TogglePins");
             Pump(150);
-            Check(!button.IsExpanded, "other buttons still fold the row");
-            var source = Source("UI/FloatButtonWindow.cs");
-            Check(source.Contains("Run(Actions.Contains(_config.FloatClickAction)"), "a click runs the action set in 设置");
+            Check(ran == "TogglePins" && button.IsExpanded, "显示贴图 still runs and the row stays open");
+            HoverClick("Record");
+            Pump(150);
+            Check(ran == "Record" && !button.IsExpanded, "other hover buttons still run and fold the row");
             button.Close();
         }
 
@@ -115,16 +136,30 @@ static class Round62Test
             var config = new AppConfig { FloatActionOrder = "Capture,Record,Ocr,Editor,History,AddPin,TogglePins", FloatActionHidden = "TogglePins" };
             var settings = new SettingsWindow(config) { Left = -4000, Top = -4000, ShowActivated = false };
             settings.Show();
+            settings.ShowPage("Float");
             Pump(250);
             var track = (Canvas)settings.FindName("FloatClickTrack");
             var row = (StackPanel)settings.FindName("FloatActionsRow");
-            Check(Math.Abs(track.Width - row.Children.Count * 28) < 0.5, "the track is as long as the row");
-            Check((string)settings.GetType().GetProperty("FloatClickChoice", Any)!.GetValue(settings)! == "Capture", "it starts on 截屏");
+            var noClick = (Button)settings.FindName("FloatNoClickButton");
+            var end = row.Children.Count * 28.0;
+            Check(row.Parent is StackPanel strip && strip.Children.Count == 2 && strip.Children[1] == noClick &&
+                  Math.Abs(track.Width - (end + noClick.Width)) < 0.5, "the track covers one fixed tile after the sortable row");
+            Check(noClick.Focusable && AutomationProperties.GetName(noClick) == "无" &&
+                  noClick.ToolTip is string hint && hint.Contains("不触发动作") &&
+                  noClick.Content is Border { OpacityMask: ImageBrush { ImageSource: BitmapSource { PixelWidth: 200 } } },
+                "the keyboard-focusable 无 tile uses the supplied icon and describes the no-op");
+            string Choice() => (string)settings.GetType().GetProperty("FloatClickChoice", Any)!.GetValue(settings)!;
+            void ChooseAt(double x) => settings.GetType().GetMethod("ChooseClickAt", Any)!.Invoke(settings, new object[] { x });
+            Check(Choice() == "Capture", "it starts on 截屏");
             var plate = (Border)settings.FindName("FloatClickPlate");
             Check(plate.Background is SolidColorBrush { Color.A: > 0 } && Math.Abs(Canvas.GetLeft(plate)) < 0.5, "the chosen button has a coloured plate (0.8.63: one plate under the row)");
-            settings.GetType().GetMethod("ChooseClickAt", Any)!.Invoke(settings, new object[] { 6 * 28 + 10.0 });
+            ChooseAt(track.Width - 1);
+            Pump(400);
+            Check(Choice() == "None" && Math.Abs(Canvas.GetLeft(plate) - end) < 0.5 &&
+                  AutomationProperties.GetItemStatus(noClick) == "已选中", "the last slider stop selects and highlights 无");
+            ChooseAt(6 * 28 + 10.0);
             Pump(50);
-            Check((string)settings.GetType().GetProperty("FloatClickChoice", Any)!.GetValue(settings)! == "TogglePins", "a hidden (grey) button can be chosen");
+            Check(Choice() == "TogglePins", "a hidden (grey) button can still be chosen");
             Check(settings.HasUnsavedChanges, "a new click action is a change to save");
 
             // the floating button reordered: the row follows, sliding, the choice stays on its button
@@ -135,11 +170,26 @@ static class Round62Test
             Check(keys[0] == "TogglePins" && keys[1] == "Capture", "the settings row takes the floating button's order");
             Check(row.Children.OfType<FrameworkElement>().Any(t => t.RenderTransform is TranslateTransform { HasAnimatedProperties: true }), "… with the swap slide");
             Pump(400);
-            Check(Math.Abs(Canvas.GetLeft((Border)settings.FindName("FloatClickPlate"))) < 0.5, "the plate moved with the chosen button");
-            settings.GetType().GetMethod("Save_Click", Any)?.Invoke(settings, new object?[] { settings, new RoutedEventArgs() });
+            Check(Math.Abs(Canvas.GetLeft(plate)) < 0.5, "the plate moved with the chosen button");
+            noClick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(400);
+            Check(Choice() == "None" && Math.Abs(Canvas.GetLeft(plate) - end) < 0.5 &&
+                  config.FloatClickAction == "Capture" && settings.HasUnsavedChanges,
+                "direct selection stays at the end after reordering and waits for 保存");
+            settings.SavedChanges += config.Save;
+            settings.GetType().GetMethod("Save_Click", Any)!.Invoke(settings, new object?[] { settings, new RoutedEventArgs() });
             Pump(100);
-            Check(config.FloatClickAction == "TogglePins", "保存 keeps the click action");
+            var saved = AppConfig.Load();
+            Check(saved.FloatClickAction == "None" && saved.FloatActionOrder == config.FloatActionOrder &&
+                  !saved.FloatActionOrder.Contains("None") && saved.FloatActionHidden == "TogglePins",
+                "保存 persists 无 as click behavior only, not as a sortable or hidden action");
             if (settings.IsVisible) settings.Close();
+
+            var reopened = new SettingsWindow(saved);
+            var reopenedTile = (Button)reopened.FindName("FloatNoClickButton");
+            Check(AutomationProperties.GetItemStatus(reopenedTile) == "已选中" && !reopened.HasUnsavedChanges,
+                "a saved no-op reopens as the selected, unmodified click choice");
+            reopened.Close();
         }
 
         // ---- pins hide and show with a fade (not in one frame)

@@ -175,7 +175,8 @@ static class Round80Test
             var before = original.Rect; var bitmap = original.Image;
             editor.ResizeTo(80, 60); editor.TransformTo(new Rect(50, 50, 80, 70), 25); editor.RotateBy(90);
             editor.CropPicture(original, new Rect(20, 20, 60, 50));
-            editor.SetAdjust(new ImageAdjust(Brightness: 0.2));
+            Get<ToggleButton>(editor, "_unlockForColour").IsChecked = false;
+            editor.SetAdjust(new ImageAdjust(Brightness: 20));
             editor.TransformItems(new[] { original }, before, new Rect(10, 10, 70, 50), 45, true, true);
             editor.Flip(true); editor.Turn(true);
             Check(original.Rect == before && original.Rotation == 0 && ReferenceEquals(original.Image, bitmap) && !history.CanUndo,

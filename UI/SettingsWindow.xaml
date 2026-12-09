@@ -874,7 +874,20 @@
                                         <Canvas IsHitTestVisible="False" ClipToBounds="False">
                                             <Border x:Name="FloatClickPlate" Width="28" Height="28" CornerRadius="5" />
                                         </Canvas>
-                                        <StackPanel x:Name="FloatActionsRow" Orientation="Horizontal" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <StackPanel x:Name="FloatActionsRow" Orientation="Horizontal" />
+                                            <!-- This last tile is only a click choice, outside the sortable hover actions. -->
+                                            <Button x:Name="FloatNoClickButton" Style="{StaticResource IconToolButton}"
+                                                    Width="28" Height="28" Focusable="True" Click="FloatNoClick_Click"
+                                                    AutomationProperties.Name="无" AutomationProperties.HelpText="单击悬浮按钮不触发动作"
+                                                    ToolTip="无：单击悬浮按钮不触发动作">
+                                                <Border Style="{StaticResource IconMask}" Background="{DynamicResource T_FFFFFFFF}">
+                                                    <Border.OpacityMask>
+                                                        <ImageBrush ImageSource="pack://application:,,,/Markshot;component/Assets/Icons/no_click.png" />
+                                                    </Border.OpacityMask>
+                                                </Border>
+                                            </Button>
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                                 <ToggleButton Grid.Column="2" x:Name="FloatMenuSwitch" Style="{StaticResource Switch}"
@@ -883,7 +896,7 @@
                                 <!-- 点击行为: a slider under the row; its knob snaps under a button, that button is what a click does. -->
                                 <TextBlock Grid.Row="2" Text="点击行为" Style="{StaticResource RowLabel}" />
                                 <Canvas Grid.Row="2" Grid.Column="1" x:Name="FloatClickTrack" Height="18" HorizontalAlignment="Left" Margin="5,0,0,0"
-                                        Background="Transparent" Cursor="Hand" ToolTip="左右拖动，对准哪个按钮，单击悬浮按钮就执行哪个功能"
+                                        Background="Transparent" Cursor="Hand" ToolTip="左右拖动选择单击行为；选最右侧的“无”则不触发动作"
                                         MouseLeftButtonDown="FloatClick_MouseDown" MouseMove="FloatClick_MouseMove" MouseLeftButtonUp="FloatClick_MouseUp" />
                                 <TextBlock Grid.Row="4" Text="图标" Style="{StaticResource RowLabel}" VerticalAlignment="Top" Margin="0,4,0,0" />
                                 <StackPanel Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal">
@@ -918,7 +931,7 @@
                                     </StackPanel>
                                 </StackPanel>
                                 <TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Hint}" Margin="0,8,0,0"
-                                           Text="按钮单击显示 / 隐藏，长按排序；图标支持图片和动图，可拖入或 Ctrl+V。" />
+                                           Text="菜单按钮单击显示 / 隐藏，长按排序；图标支持图片和动图，可拖入或 Ctrl+V。" />
                                 <TextBlock Grid.Row="7" Text="快捷方式" Style="{StaticResource RowLabel}" />
                                 <Border Grid.Row="7" Grid.Column="1" Background="{DynamicResource T_FF1B1B1B}" CornerRadius="7" Padding="5,3"
                                         HorizontalAlignment="Left" AllowDrop="True"

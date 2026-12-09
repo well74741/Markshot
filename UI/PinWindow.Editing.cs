@@ -356,6 +356,7 @@ public partial class PinWindow
         replacement.CornerRadius = _corner;
         replacement.Opacity = old.Opacity;
         replacement.Rotation = old.Rotation;
+        replacement.ElementAdjustment = old.ElementAdjustment;
         var index = Editor.Items.IndexOf(old);
         if (index < 0)
         {
@@ -1215,7 +1216,7 @@ public partial class PinWindow
 
         if (_tool is not AnnotationTool.None and not AnnotationTool.Select and not AnnotationTool.Eraser and not AnnotationTool.Cutout)
         {
-            var candidate = HitAnnotation(point);
+            var candidate = HitDrawingAnnotation(point);
             if (candidate != null && SameFamily(candidate, _tool))
             {
                 SelectAnnotation(candidate);
@@ -1848,6 +1849,9 @@ public partial class PinWindow
     private protected Annotation? HitAnnotation(Point point) =>
         AnnotationOps.HitTest(Editor.Items, point, 7 / _zoom, byContent: _tool is AnnotationTool.None or AnnotationTool.Select);
 
+    private Annotation? HitDrawingAnnotation(Point point) =>
+        AnnotationOps.HitDrawingAnnotation(Editor.Items, point, 7 / _zoom, _tool);
+
     /// <summary>上下层: the selected element moves within the stack (one undo step).</summary>
     private protected void MoveLayer(Annotation annotation, int to)
     {
@@ -2007,7 +2011,7 @@ public partial class PinWindow
             return;
         }
 
-        var hit = HitAnnotation(point);
+        var hit = HitDrawingAnnotation(point);
         if (hit != null && SameFamily(hit, _tool))
         {
             var bounds = hit.Bounds;

@@ -24,7 +24,13 @@ public partial class OverlayWindow
         var lassoClip = LassoGeometry();
         if ((!includeAnnotations || Editor.Items.Count == 0) && translation == null && _cornerRadius < 0.5 && lassoClip == null)
         {
-            var cropped = new CroppedBitmap(_screen, new Int32Rect(x, y, width, height));
+            // A CroppedBitmap would keep the whole virtual desktop alive in a tiny clipboard-history entry or pin.
+            // Export a bitmap whose backing memory contains only the selected pixels.
+            if (_screen.IsFrozen && x == 0 && y == 0 && width == _screen.PixelWidth && height == _screen.PixelHeight) return _screen;
+            var stride = checked((int)(((long)width * _screen.Format.BitsPerPixel + 7) / 8));
+            var pixels = new byte[checked(stride * height)];
+            _screen.CopyPixels(new Int32Rect(x, y, width, height), pixels, stride, 0);
+            var cropped = BitmapSource.Create(width, height, _screen.DpiX, _screen.DpiY, _screen.Format, _screen.Palette, pixels, stride);
             cropped.Freeze();
             return cropped;
         }

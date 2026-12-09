@@ -283,7 +283,9 @@ public sealed class AppConfig
 
     public List<QuickTrayEntry> QuickTrayEntries { get; set; } = new();
 
-    /// <summary>What a click on the floating button does: one of its row's actions.</summary>
+    internal const string NoFloatClickAction = "None";
+
+    /// <summary>What a click on the floating button does: one of its row's actions or "None".</summary>
     public string FloatClickAction { get; set; } = "Capture";
 
     /// <summary>Where the floating button was left (physical screen pixels); int.MinValue = the default, bottom right.</summary>

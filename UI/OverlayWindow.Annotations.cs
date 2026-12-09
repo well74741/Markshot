@@ -145,6 +145,9 @@ public partial class OverlayWindow
     private Annotation? HitAnnotation(Point point) =>
         AnnotationOps.HitTest(Editor.Items, point, 7 * _scale, byContent: _tool is AnnotationTool.None or AnnotationTool.Select);
 
+    private Annotation? HitDrawingAnnotation(Point point) =>
+        AnnotationOps.HitDrawingAnnotation(Editor.Items, point, 7 * _scale, _tool);
+
     private double EraserWidth => Math.Max(2, _thickness);
 
     private void UpdateWatermarkHover(Point point)
@@ -267,6 +270,7 @@ public partial class OverlayWindow
         replacement.CornerRadius = _corner;
         replacement.Opacity = old.Opacity;
         replacement.Rotation = old.Rotation;
+        replacement.ElementAdjustment = old.ElementAdjustment;
         var index = Editor.Items.IndexOf(old);
         if (index < 0)
         {
@@ -601,7 +605,7 @@ public partial class OverlayWindow
             return;
         }
 
-        var hit = HitAnnotation(point);
+        var hit = HitDrawingAnnotation(point);
         if (hit != null && SameFamily(hit, _tool))
         {
             var bounds = hit.Bounds;

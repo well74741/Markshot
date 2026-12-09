@@ -180,71 +180,88 @@ public static class ImageOps
             Spatial(pixels, width, height, adjust.Blur / 20 * Math.Max(width, height) * 0.02, adjust.Sharpen / 100 * 1.5);
         }
 
-        // A lookup table per channel value: brightness, contrast, invert, then the tone curve.
-        var table = new byte[256];
-        var curve = ToneCurve.Table(adjust.Curve);
-        var brightness = adjust.Brightness / 100 * 255;
-        var contrast = adjust.Contrast >= 0 ? 1 + adjust.Contrast / 100 * 2 : 1 + adjust.Contrast / 100;
-        for (var i = 0; i < 256; i++)
-        {
-            var value = (i - 127.5) * contrast + 127.5 + brightness;
-            value = Math.Clamp(value, 0, 255);
-            table[i] = curve[(int)Math.Round(adjust.Invert ? 255 - value : value)];
-        }
-
-        var saturation = adjust.Gray ? 0 : 1 + adjust.Saturation / 100;
+        var map = new ColourMap(adjust);
         var opacity = Math.Clamp(adjust.Opacity, 0, 100) / 100;
-        // 色相: the colours turn around the grey axis keeping their brightness (as CSS hue-rotate).
-        var hue = adjust.Hue * Math.PI / 180;
-        double cos = Math.Cos(hue), sin = Math.Sin(hue);
-        var m = new[]
-        {
-            0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928,
-            0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283,
-            0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072
-        };
-        var turn = Math.Abs(adjust.Hue) > 1e-6;
-        // 色温: warmer = more red, less blue (cooler the other way).
-        var warm = Math.Clamp(adjust.Temperature, -100, 100) / 100 * 0.2;
-        var changeColor = Math.Abs(saturation - 1) > 1e-6 || turn || Math.Abs(warm) > 1e-6;
         Parallel.For(0, height, y =>
         {
-            var row = y * width * 4;
-            for (var x = 0; x < width; x++)
+            var end = (y + 1) * width * 4;
+            for (var i = y * width * 4; i < end; i += 4)
             {
-                var i = row + x * 4;
-                double b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-                if (changeColor)
-                {
-                    if (Math.Abs(warm) > 1e-6)
-                    {
-                        r = Math.Clamp(r * (1 + warm) + 255 * Math.Max(0, warm) * 0.08, 0, 255);
-                        b = Math.Clamp(b * (1 - warm) + 255 * Math.Max(0, -warm) * 0.08, 0, 255);
-                    }
-
-                    if (turn)
-                    {
-                        var r2 = m[0] * r + m[1] * g + m[2] * b;
-                        var g2 = m[3] * r + m[4] * g + m[5] * b;
-                        var b2 = m[6] * r + m[7] * g + m[8] * b;
-                        r = r2;
-                        g = g2;
-                        b = b2;
-                    }
-
-                    var luma = 0.114 * b + 0.587 * g + 0.299 * r;
-                    b = Math.Clamp(luma + (b - luma) * saturation, 0, 255);
-                    g = Math.Clamp(luma + (g - luma) * saturation, 0, 255);
-                    r = Math.Clamp(luma + (r - luma) * saturation, 0, 255);
-                }
-
-                pixels[i] = table[(int)Math.Round(b)];
-                pixels[i + 1] = table[(int)Math.Round(g)];
-                pixels[i + 2] = table[(int)Math.Round(r)];
+                map.Apply(ref pixels[i + 2], ref pixels[i + 1], ref pixels[i]);
                 pixels[i + 3] = (byte)Math.Round(pixels[i + 3] * opacity);
             }
         });
         return FromPixels(pixels, width, height);
+    }
+
+    /// <summary>The same RGB mapping for bitmap pixels and for editable elements' paints.</summary>
+    internal sealed class ColourMap
+    {
+        private readonly byte[] _table = new byte[256];
+        private readonly double _saturation;
+        private readonly double _warm;
+        private readonly double[]? _turn;
+        private readonly bool _changeColour;
+
+        internal ColourMap(ImageAdjust adjust)
+        {
+            var curve = ToneCurve.Table(adjust.Curve);
+            var brightness = adjust.Brightness / 100 * 255;
+            var contrast = adjust.Contrast >= 0 ? 1 + adjust.Contrast / 100 * 2 : 1 + adjust.Contrast / 100;
+            for (var i = 0; i < _table.Length; i++)
+            {
+                var value = Math.Clamp((i - 127.5) * contrast + 127.5 + brightness, 0, 255);
+                _table[i] = curve[(int)Math.Round(adjust.Invert ? 255 - value : value)];
+            }
+
+            _saturation = adjust.Gray ? 0 : 1 + adjust.Saturation / 100;
+            _warm = Math.Clamp(adjust.Temperature, -100, 100) / 100 * 0.2;
+            if (Math.Abs(adjust.Hue) > 1e-6)
+            {
+                // CSS hue-rotation: turn the colours around the grey axis.
+                var hue = adjust.Hue * Math.PI / 180;
+                var cos = Math.Cos(hue);
+                var sin = Math.Sin(hue);
+                _turn = new[]
+                {
+                    0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928,
+                    0.213 - cos * 0.213 + sin * 0.143, 0.715 + cos * 0.285 + sin * 0.140, 0.072 - cos * 0.072 - sin * 0.283,
+                    0.213 - cos * 0.213 - sin * 0.787, 0.715 - cos * 0.715 + sin * 0.715, 0.072 + cos * 0.928 + sin * 0.072
+                };
+            }
+            _changeColour = Math.Abs(_saturation - 1) > 1e-6 || _turn != null || Math.Abs(_warm) > 1e-6;
+        }
+
+        internal Color Apply(Color color)
+        {
+            byte r = color.R, g = color.G, b = color.B;
+            Apply(ref r, ref g, ref b);
+            return Color.FromArgb(color.A, r, g, b);
+        }
+
+        internal void Apply(ref byte red, ref byte green, ref byte blue)
+        {
+            double r = red, g = green, b = blue;
+            if (_changeColour)
+            {
+                if (Math.Abs(_warm) > 1e-6)
+                {
+                    r = Math.Clamp(r * (1 + _warm) + 255 * Math.Max(0, _warm) * 0.08, 0, 255);
+                    b = Math.Clamp(b * (1 - _warm) + 255 * Math.Max(0, -_warm) * 0.08, 0, 255);
+                }
+                if (_turn is { } m)
+                {
+                    (r, g, b) = (m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b, m[6] * r + m[7] * g + m[8] * b);
+                }
+                var luma = 0.114 * b + 0.587 * g + 0.299 * r;
+                b = Math.Clamp(luma + (b - luma) * _saturation, 0, 255);
+                g = Math.Clamp(luma + (g - luma) * _saturation, 0, 255);
+                r = Math.Clamp(luma + (r - luma) * _saturation, 0, 255);
+            }
+            blue = _table[(int)Math.Round(b)];
+            green = _table[(int)Math.Round(g)];
+            red = _table[(int)Math.Round(r)];
+        }
     }
 
     /// <summary>A corner is see-through (a cut-out shape).</summary>

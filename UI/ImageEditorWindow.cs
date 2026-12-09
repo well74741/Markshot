@@ -79,9 +79,12 @@ public sealed partial class ImageEditorWindow : PinWindow
     private readonly Dictionary<EditGroup, (State State, List<Annotation> Items)> _beforeGroup = new();
     private EditGroup? _lastGroup;
     private readonly DispatcherTimer _adjustTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
-    private BitmapSource? _proxy;
-    private BitmapSource? _proxyOf;
-    private ImageAnnotation? _adjustTarget; // whose colours are being moved (finished when the controls rest)
+    private readonly Dictionary<BitmapSource, BitmapSource> _colourProxies = new();
+    private Annotation[] _adjustTargets = Array.Empty<Annotation>();
+    private Annotation[] _panelColourTargets = Array.Empty<Annotation>();
+    private ToggleButton? _unlockForColour;
+    private FrameworkElement? _colourBody;
+    private Button? _autoEnhance;
     private ImageAnnotation? _sessionPicture; // what a 调节框 / path / keystone / warp works on
     private ImageAnnotation? _panelPicture; // whose numbers the panel shows
     private ImageAnnotation? _anglePicture; // turned live while the angle slider moves
@@ -346,8 +349,7 @@ public sealed partial class ImageEditorWindow : PinWindow
             CancelSession();
             ClearGroup();
             _pendingPaste = null;
-            _adjustPending = false;
-            _adjustTarget = null;
+            DiscardColourPreview();
             _anglePicture = null;
             if (extra is State state)
             {
@@ -403,7 +405,7 @@ public sealed partial class ImageEditorWindow : PinWindow
                 UiScale.Changed -= _panelWidth; // static event: it kept the whole closed editor alive
             }
 
-            _adjustTimer.Stop();
+            DiscardColourPreview();
             _waitingPin?.ShowAgain(); // not re-pinned: the pin it came from comes back as it was
         };
         _initial = (CurrentState(), Editor.Items.Select(item => item.Clone()).ToList());
@@ -525,8 +527,6 @@ public sealed partial class ImageEditorWindow : PinWindow
 
     public double PictureAngle => Target?.Rotation ?? 0;
 
-    private ImageAdjust _adjust => Target?.Adjust ?? new ImageAdjust();
-
     private State CurrentState() => new(_baseImage, Editor.Items.OfType<ImageAnnotation>()
         .SelectMany(picture => new[] { picture.Image, picture.Origin }).OfType<BitmapSource>().Distinct().ToList());
 
@@ -578,7 +578,7 @@ public sealed partial class ImageEditorWindow : PinWindow
     }
 
     /// <summary>A panel section: its title with a fold button on the left (remembered), its controls below; Tag = the controls.</summary>
-    private static Border Section(string title, Button? reset, params UIElement[] children)
+    private static Border Section(string title, FrameworkElement? actions, params UIElement[] children)
     {
         var stack = new StackPanel();
         var heading = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -640,13 +640,11 @@ public sealed partial class ImageEditorWindow : PinWindow
         };
         DockPanel.SetDock(fold, Dock.Left);
         header.Children.Add(fold);
-        if (reset != null)
+        if (actions != null)
         {
-            reset.Height = 24;
-            reset.FontSize = 11.5;
-            reset.Margin = new Thickness(0);
-            DockPanel.SetDock(reset, Dock.Right);
-            header.Children.Add(reset);
+            if (actions is Button button) StyleHeaderButton(button);
+            DockPanel.SetDock(actions, Dock.Right);
+            header.Children.Add(actions);
         }
 
         header.Children.Add(heading);
@@ -661,6 +659,13 @@ public sealed partial class ImageEditorWindow : PinWindow
         card.SetResourceReference(Border.BackgroundProperty, Theme.Key(0xFF222222));
         card.SetResourceReference(Border.BorderBrushProperty, Theme.Key(0x14FFFFFF));
         return card;
+    }
+
+    private static void StyleHeaderButton(ButtonBase button)
+    {
+        button.Height = 24;
+        button.FontSize = 11.5;
+        button.Margin = new Thickness(0);
     }
 
     private FrameworkElement BuildPanel()
@@ -741,10 +746,11 @@ public sealed partial class ImageEditorWindow : PinWindow
         colour.Children.Add(AdjustSlider("模糊", "Blur", 0, 20, 0));
         colour.Children.Add(AdjustSlider("透明度", "Opacity", 0, 100, 100));
         var toggles = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) }; // the same size and spacing as the other button rows
-        _invert.Click += (_, _) => AdjustChanged();
+        _invert.Click += (_, _) => AdjustChanged("Invert", _invert.IsChecked == true ? 1 : 0);
         toggles.Children.Add(_invert);
         toggles.Children.Add(TextButton("曲线…", "打开曲线表调整明暗", OpenCurves));
-        toggles.Children.Add(TextButton("一键增强", "自动拉开明暗、稍加饱和度（调色的曲线里可以再改；Ctrl+Z 撤销）", AutoEnhance));
+        _autoEnhance = TextButton("一键增强", "自动增强所选图片的明暗和饱和度（Ctrl+Z 撤销）", AutoEnhance);
+        toggles.Children.Add(_autoEnhance);
         colour.Children.Add(toggles);
 
         Button Reset(EditGroup group, string tip)
@@ -810,8 +816,19 @@ public sealed partial class ImageEditorWindow : PinWindow
         stack.Children.Add(Section("裁切与变形", Reset(EditGroup.Cut, "回到裁切 / 变形之前（之后做过其他图片操作时不可用，可用 Ctrl+Z 撤销）"), cutRow));
         stack.Children.Add(Section("旋转与镜像", Reset(EditGroup.Turn, "回到旋转 / 镜像之前（之后做过其他图片操作时不可用，可用 Ctrl+Z 撤销）"), turnRow));
         stack.Children.Add(_styleSection);
-        _adjustReset = TextButton("重置", "调色恢复默认", ResetAdjust);
-        stack.Children.Add(Section("调色", _adjustReset, colour));
+        _adjustReset = TextButton("重置", "将当前调色对象恢复为未调色", ResetAdjust);
+        StyleHeaderButton(_adjustReset);
+        _unlockForColour = new ToggleButton
+        {
+            Content = "解锁原图", Style = (Style)FindResource("PlateToggle"), IsChecked = true,
+            ToolTip = "允许对锁定的原图调色；原图的移动、变形、擦除和删除仍受保护。有选中元素时只调选中元素。"
+        };
+        StyleHeaderButton(_unlockForColour);
+        _unlockForColour.Margin = new Thickness(0, 0, 6, 0);
+        _unlockForColour.Click += (_, _) => RefreshColourSelection();
+        var colourActions = new StackPanel { Orientation = Orientation.Horizontal, Children = { _unlockForColour, _adjustReset } };
+        _colourBody = colour;
+        stack.Children.Add(Section("调色", colourActions, colour));
         stack.Children.Add(Section("抠色与替换颜色", null, KeyColorRows()));
         var resetAll = TextButton("重置所有修改", "回到打开时的样子（图片和批注；可用 Ctrl+Z 撤销）", ResetAll);
         _resetAllButton = resetAll;
@@ -1451,27 +1468,6 @@ public sealed partial class ImageEditorWindow : PinWindow
         _syncingControls = syncing;
     }
 
-    /// <summary>一键增强: the brightness stretched over the full range (through the curve), a touch more colour.</summary>
-    public void AutoEnhance()
-    {
-        if (Target is not { Image: not null } picture)
-        {
-            return;
-        }
-
-        BakeAdjust();
-        var levels = ImageOps.AutoLevels(picture.Origin ?? picture.Image!);
-        if (levels == null)
-        {
-            Notice("这张图的明暗已经很充分，不需要增强");
-            return;
-        }
-
-        var current = picture.Adjust ?? new ImageAdjust();
-        SetAdjustAndControls(current with { Curve = levels, Saturation = current.Saturation == 0 ? 10 : current.Saturation });
-        Notice("已自动增强（可在曲线里微调，Ctrl+Z 撤销）");
-    }
-
     private FrameworkElement AdjustSlider(string title, string key, double min, double max, double start)
     {
         var slider = new Slider { Minimum = min, Maximum = max, Value = start, IsMoveToPointEnabled = true };
@@ -1481,7 +1477,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         slider.ValueChanged += (_, _) =>
         {
             value.Text = Math.Round(slider.Value).ToString("0", CultureInfo.InvariantCulture);
-            AdjustChanged();
+            AdjustChanged(key, Math.Round(slider.Value));
         };
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         var label = Label(title);
@@ -1559,15 +1555,7 @@ public sealed partial class ImageEditorWindow : PinWindow
 
         _angle.Value = 0;
         _panelPicture = Target;
-        _sliders["Brightness"].Slider.Value = _adjust.Brightness;
-        _sliders["Contrast"].Slider.Value = _adjust.Contrast;
-        _sliders["Saturation"].Slider.Value = _adjust.Saturation;
-        _sliders["Opacity"].Slider.Value = _adjust.Opacity;
-        _sliders["Hue"].Slider.Value = _adjust.Hue;
-        _sliders["Temperature"].Slider.Value = _adjust.Temperature;
-        _sliders["Sharpen"].Slider.Value = _adjust.Sharpen;
-        _sliders["Blur"].Slider.Value = _adjust.Blur;
-        _invert.IsChecked = _adjust.Invert;
+        RefreshColourControls(ColourTargets());
         var background = CanvasColor;
         var named = background.A == 0 ? "Transparent" : background == Colors.White ? "White" : background == Colors.Black ? "Black" : "Custom";
         foreach (var (key, button) in _backgroundButtons)
@@ -1951,8 +1939,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         CancelSession();
         _textEditor.Commit();
         ClearSelection();
-        _adjustTimer.Stop();
-        _adjustPending = false;
+        DiscardColourPreview();
         Editor.Items.Clear();
         _history.Clear();
         _beforeGroup.Clear();
@@ -1967,9 +1954,6 @@ public sealed partial class ImageEditorWindow : PinWindow
         _waitingPin = null;
         _sourcePin = null;
         _unsavedNew = path == null;
-        _proxy = null;
-        _proxyOf = null;
-        _adjustTarget = null;
         _anglePicture = null;
         var normal = ImageOps.Normalize(image);
         Editor.Items.Add(new ImageAnnotation { Image = normal, Rect = new Rect(0, 0, normal.PixelWidth, normal.PixelHeight), IsInitialImage = true });
@@ -1995,8 +1979,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         CancelSession();
         _textEditor.Commit();
         ClearSelection();
-        _adjustTimer.Stop();
-        _adjustPending = false;
+        DiscardColourPreview();
         Editor.Items.Clear();
         _history.Clear();
         _beforeGroup.Clear();
@@ -2012,9 +1995,6 @@ public sealed partial class ImageEditorWindow : PinWindow
         _waitingPin = null;
         _sourcePin = null;
         _unsavedNew = false;
-        _proxy = null;
-        _proxyOf = null;
-        _adjustTarget = null;
         _anglePicture = null;
         SetBitmap(ImageOps.FromPixels(new byte[4], 1, 1));
         Editor.InvalidateVisual();
@@ -2041,9 +2021,7 @@ public sealed partial class ImageEditorWindow : PinWindow
 
     private void RestoreState(State state)
     {
-        _adjustTimer.Stop();
-        _adjustPending = false;
-        _adjustTarget = null;
+        DiscardColourPreview();
         _anglePicture = null;
         SetBitmap(state.Base);
         RefreshPanel();
@@ -2142,6 +2120,10 @@ public sealed partial class ImageEditorWindow : PinWindow
         if (!ReferenceEquals(Target, _panelPicture))
         {
             RefreshPanel();
+        }
+        else
+        {
+            RefreshColourSelection();
         }
 
         if (_mosaicKey != PictureKey() && Editor.Items.Any(item => item is MosaicAnnotation or MosaicBrushAnnotation))
@@ -2267,6 +2249,7 @@ public sealed partial class ImageEditorWindow : PinWindow
 
         Editor.InvalidateVisual();
         UpdateStylePanel();
+        RefreshColourSelection();
         UpdateHint();
     }
 
@@ -2651,9 +2634,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         _beforeGroup.Clear();
         _lastGroup = null;
         ClearGroup();
-        _adjustTimer.Stop();
-        _adjustPending = false;
-        _adjustTarget = null;
+        DiscardColourPreview();
         Editor.Items.Clear();
         Editor.Items.AddRange(before.Items.Select(item => item.Clone()));
         SetBitmap(before.State.Base);
@@ -2684,7 +2665,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         // Nothing changed there: its 重置 rests (grey).
         if (_adjustReset != null)
         {
-            _adjustReset.IsEnabled = _hasImage && !_adjust.IsNeutral;
+            _adjustReset.IsEnabled = _panelColourTargets.Any(item => !AdjustmentOf(item).IsNeutral);
         }
 
         if (_resetAllButton != null)
@@ -3162,125 +3143,6 @@ public sealed partial class ImageEditorWindow : PinWindow
             picture.Rotation = 0;
             picture.Rect = new Rect(place.X + origin.X, place.Y + origin.Y, image.PixelWidth, image.PixelHeight);
         });
-    }
-
-    /// <summary>曲线: the curve window; the picture follows while points are dragged, 取消 puts it back.</summary>
-    private void OpenCurves()
-    {
-        if (!_hasImage)
-        {
-            return;
-        }
-
-        if (Target is not { } picture)
-        {
-            return;
-        }
-
-        var window = new CurvesWindow(_adjust.Curve, Proxy((picture.Origin ?? picture.Image)!)) { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        window.CurveChanged += curve => SetAdjust(_adjust with { Curve = ToneCurve.IsStraight(curve) ? null : curve });
-        window.ShowDialog();
-        RefreshPanel();
-    }
-
-    // ------------------------------------------------------------------ colour
-
-    private ImageAdjust AdjustFromControls() => new(
-        Math.Round(_sliders["Brightness"].Slider.Value),
-        Math.Round(_sliders["Contrast"].Slider.Value),
-        Math.Round(_sliders["Saturation"].Slider.Value),
-        Math.Round(_sliders["Opacity"].Slider.Value),
-        false,
-        _invert.IsChecked == true,
-        Math.Round(_sliders["Hue"].Slider.Value),
-        _adjust.Curve,
-        Math.Round(_sliders["Temperature"].Slider.Value),
-        Math.Round(_sliders["Sharpen"].Slider.Value),
-        Math.Round(_sliders["Blur"].Slider.Value));
-
-    private void AdjustChanged()
-    {
-        if (_syncingControls || !_hasImage)
-        {
-            return;
-        }
-
-        SetAdjust(AdjustFromControls());
-    }
-
-    /// <summary>
-    /// Colour settings, always worked out from the image as it was before them (moving a slider back
-    /// really restores it). The screen follows at once on a smaller copy; the real pixels come
-    /// when the controls rest.
-    /// </summary>
-    public void SetAdjust(ImageAdjust adjust)
-    {
-        if (Target is not { Image: not null } picture || adjust.SameAs(picture.Adjust ?? new ImageAdjust()))
-        {
-            return;
-        }
-
-        if (_adjustPending && !ReferenceEquals(_adjustTarget, picture))
-        {
-            BakeAdjust();
-        }
-
-        if (!_adjustPending)
-        {
-            _history.Checkpoint(Editor.Items);
-            UpdateUndoButtons();
-        }
-
-        picture.Origin ??= picture.Image;
-        picture.Adjust = adjust;
-        _adjustTarget = picture;
-        _adjustPending = true;
-        picture.Image = ImageOps.Adjust(Proxy(picture.Origin), adjust);
-        Editor.InvalidateVisual();
-        _adjustTimer.Stop();
-        _adjustTimer.Start();
-    }
-
-    private BitmapSource Proxy(BitmapSource origin)
-    {
-        if (_proxy != null && ReferenceEquals(_proxyOf, origin))
-        {
-            return _proxy;
-        }
-
-        var side = Math.Max(origin.PixelWidth, origin.PixelHeight);
-        _proxyOf = origin;
-        _proxy = side <= PreviewSide
-            ? origin
-            : ImageOps.Resize(origin, Math.Max(1, origin.PixelWidth * PreviewSide / side), Math.Max(1, origin.PixelHeight * PreviewSide / side));
-        return _proxy;
-    }
-
-    private void BakeAdjust()
-    {
-        _adjustTimer.Stop();
-        if (!_adjustPending)
-        {
-            return;
-        }
-
-        _adjustPending = false;
-        if (_adjustTarget is { Origin: not null, Adjust: not null } picture)
-        {
-            picture.Image = picture.Adjust.IsNeutral ? picture.Origin : ImageOps.Adjust(picture.Origin, picture.Adjust);
-        }
-
-        _adjustTarget = null;
-        RebuildMosaics();
-        Editor.InvalidateVisual();
-    }
-
-    private void ResetAdjust() => SetAdjustAndControls(new ImageAdjust());
-
-    private void SetAdjustAndControls(ImageAdjust adjust)
-    {
-        SetAdjust(adjust);
-        RefreshPanel();
     }
 
     // ------------------------------------------------------------------ crop / path / keystone sessions

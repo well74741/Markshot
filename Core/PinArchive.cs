@@ -18,7 +18,7 @@ public sealed record PinArchiveState(PinSnapshot Snapshot, AnnotationHistory His
 public sealed partial class PinArchive
 {
     public const string Extension = ".markpin";
-    private const int Version = 2;
+    private const int Version = 3;
     private const long MaxMetadataBytes = 64L * 1024 * 1024;
     private const long MaxImageBytes = 512L * 1024 * 1024;
     public const long MaxPackageBytes = 512L * 1024 * 1024;
@@ -231,7 +231,7 @@ public sealed partial class PinArchive
         {
             var a = new AnnotationReader(r, resources);
             var version = r.ReadInt32();
-            if (version is not (1 or Version)) throw new InvalidDataException("Unsupported pin archive version");
+            if (version is < 1 or > Version) throw new InvalidDataException("Unsupported pin archive version");
             resources.SchemaVersion = version;
             var image = a.Image() ?? throw new InvalidDataException("Missing composed image");
             var baseImage = a.Image() ?? throw new InvalidDataException("Missing base image");
@@ -251,7 +251,7 @@ public sealed partial class PinArchive
 
     public BitmapSource LoadImage() => ReadData(FilePath, "current", r =>
     {
-        if (r.ReadInt32() is not (1 or Version)) throw new InvalidDataException("Unsupported pin archive version");
+        if (r.ReadInt32() is < 1 or > Version) throw new InvalidDataException("Unsupported pin archive version");
         return new AnnotationReader(r, new ResourceReader(FilePath, _lease)).Image() ?? throw new InvalidDataException("Missing image");
     });
 

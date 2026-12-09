@@ -25,6 +25,9 @@ public sealed class FloatButtonWindow : Window
 
     public static readonly string[] Actions = { "Capture", "Record", "Ocr", "Editor", "History", "AddPin", "TogglePins" };
 
+    internal static string ResolveClickAction(string? key) =>
+        key != null && (key == AppConfig.NoFloatClickAction || Actions.Contains(key)) ? key : "Capture";
+
     /// <summary>The row was reordered here (long-press drag).</summary>
     public event Action? OrderChanged;
 
@@ -493,6 +496,7 @@ public sealed class FloatButtonWindow : Window
         "History" => "贴图历史",
         "AddPin" => "添加贴图",
         "TogglePins" => "显示 / 隐藏贴图",
+        AppConfig.NoFloatClickAction => "无",
         _ => key
     };
 
@@ -622,8 +626,10 @@ public sealed class FloatButtonWindow : Window
     /// <summary>Picture, opacity and shadow from the settings (the shadow is the pins' one).</summary>
     public void ApplyLook()
     {
-        var click = Actions.Contains(_config.FloatClickAction) ? _config.FloatClickAction : "Capture";
-        _main.ToolTip = $"单击：{Label(click)} · 拖动移动 · 右键更多";
+        var click = ResolveClickAction(_config.FloatClickAction);
+        var tip = $"单击：{Label(click)} · 拖动移动 · 右键更多";
+        _main.ToolTip = tip;
+        System.Windows.Automation.AutomationProperties.SetHelpText(this, tip);
         FloatIcon.Load(_config).Play(_icon);
         _main.Width = MainSize;
         _main.Height = MainSize;
@@ -897,6 +903,11 @@ public sealed class FloatButtonWindow : Window
 
     private void Run(string key)
     {
+        if (key == AppConfig.NoFloatClickAction)
+        {
+            return; // no dispatch or hover-menu collapse for 无
+        }
+
         if (key != "TogglePins")
         {
             Collapse(); // (显示贴图 keeps the row open: the pointer is still on it)
@@ -1047,7 +1058,7 @@ public sealed class FloatButtonWindow : Window
         }
         else if (click)
         {
-            Run(Actions.Contains(_config.FloatClickAction) ? _config.FloatClickAction : "Capture"); // the click's action (设置 → 悬浮按钮)
+            Run(ResolveClickAction(_config.FloatClickAction)); // the click's action (设置 → 悬浮按钮)
         }
     }
 

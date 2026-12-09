@@ -978,8 +978,11 @@ public partial class OverlayWindow : Window
         }
 
         StopHoverAnimation();
+        StopBrightFade();
         _noticeTimer.Stop();
         CancelTranslation();
+        TranslatedImage.Source = null;
+        _translated = _effectiveScreen = null;
         _active = null;
         Editor.Preview = null;
         Editor.Items.Clear();

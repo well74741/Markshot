@@ -348,6 +348,8 @@ public partial class App : Application
     {
         switch (key)
         {
+            case AppConfig.NoFloatClickAction:
+                return; // don't let the capture fallback handle 无
             case "Record":
                 OpenRecorder();
                 break;

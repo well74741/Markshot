@@ -298,7 +298,14 @@ internal static class AnnotationOps
     /// not selectable this way; erased parts of an element do not hit.
     /// </summary>
     /// <param name="byContent">选择: by what is really at the point (see <see cref="Annotation.HitContent"/>), not the element's whole box.</param>
-    public static Annotation? HitTest(IReadOnlyList<Annotation> items, Point point, double tolerance, bool byContent = false)
+    public static Annotation? HitTest(IReadOnlyList<Annotation> items, Point point, double tolerance, bool byContent = false) =>
+        HitTestCore(items, point, tolerance, byContent, outlineShapes: false);
+
+    // A shape's fill is a valid starting area for another shape, not a grab target. Use this for both hover and press.
+    public static Annotation? HitDrawingAnnotation(IReadOnlyList<Annotation> items, Point point, double tolerance, AnnotationTool tool) =>
+        HitTestCore(items, point, tolerance, byContent: false, outlineShapes: tool is AnnotationTool.Rectangle or AnnotationTool.Ellipse);
+
+    private static Annotation? HitTestCore(IReadOnlyList<Annotation> items, Point point, double tolerance, bool byContent, bool outlineShapes)
     {
         for (var i = items.Count - 1; i >= 0; i--)
         {
@@ -320,6 +327,18 @@ internal static class AnnotationOps
             var frame = annotation.Bounds;
             if (annotation.FlipX) testPoint.X = frame.Left + frame.Right - testPoint.X;
             if (annotation.FlipY) testPoint.Y = frame.Top + frame.Bottom - testPoint.Y;
+            if (outlineShapes && (annotation is RectAnnotation or EllipseAnnotation))
+            {
+                var outline = annotation is RectAnnotation rect ? rect.HitOutline(testPoint, tolerance)
+                    : ((EllipseAnnotation)annotation).HitOutline(testPoint, tolerance);
+                if ((outline || (annotation.Fill && annotation.HitContent(testPoint, 0))) && !annotation.IsErasedAt(point))
+                {
+                    // An outline hidden behind a fill should not grab the pointer either.
+                    return outline ? annotation : null;
+                }
+                continue;
+            }
+
             if ((byContent ? annotation.HitContent(testPoint, tolerance) : annotation.HitTest(testPoint, tolerance)) && !annotation.IsErasedAt(point))
             {
                 return annotation;

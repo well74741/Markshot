@@ -89,10 +89,13 @@ static class Program
         if (mode == "clipboard-pin-history") ClipboardPinHistoryTest.Run();
         if (mode == "pen-canvas-sample") PenCanvasSampleRegression.Run();
         if (mode == "off-canvas-draw") OffCanvasDrawRegression.Run();
+        if (mode == "shape-over-fill") ShapeOverFillTest.Run();
+        if (mode == "editor-colour-selection") EditorColourSelectionTest.Run();
         if (mode == "quicktray") QuickTrayTest.Run();
         if (mode == "mtprobe") MtProbe.Run();
         if (mode == "pageprobe") PageProbe.Run();
         if (mode == "captureprobe") CaptureProbe.Run();
+        if (mode == "capture-gpu-probe") GpuCaptureProbe.Run(args.Length > 1 ? args[1] : "capture");
         if (mode == "menu") MenuProbe.Run();
         if (mode == "inlinetextmenu") InlineTextMenuRegression.Run();
         if (mode == "support") SupportTest.Run();

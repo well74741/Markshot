@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -64,7 +65,47 @@ static class ClipboardPinHistoryTest
         native.SetData("PNG", new MemoryStream(new byte[] { 1, 2, 3 }));
         Check(ReadImage(native) == a, "a broken PNG falls back to a normal bitmap");
         Check(ReadImage(new DataObject(DataFormats.UnicodeText, "test")) == null, "text is not mistaken for an image");
+
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var crops = NewHistory();
+        var original = ExportAndRemember(crops);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Check(!original.IsAlive, "a small saved clipboard crop does not keep the original desktop bitmap alive");
+        _ = Next(crops, 2, d, 0);
+        var savedCrop = Next(crops, 2, d, 1) ?? throw new InvalidOperationException("The saved crop was not available for pinning.");
+        var sample = new byte[4];
+        savedCrop.CopyPixels(new Int32Rect(0, 0, 1, 1), sample, 4, 0);
+        Check(savedCrop is { PixelWidth: 3, PixelHeight: 2, IsFrozen: true } && savedCrop.Format == PixelFormats.Bgra32 &&
+            Math.Abs(savedCrop.DpiX - 120) < 0.01 && Math.Abs(savedCrop.DpiY - 144) < 0.01 && sample[0] == 42 && sample[3] == 128,
+            "the retained selection still has its exact crop dimensions, pixels, transparency and DPI");
         Console.WriteLine("ALL PASS");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static WeakReference ExportAndRemember(object history)
+    {
+        const int w = 48, h = 32;
+        var pixels = new byte[w * h * 4];
+        var pixelOffset = (5 * w + 7) * 4;
+        pixels[pixelOffset] = 42;
+        pixels[pixelOffset + 3] = 128;
+        var desktop = BitmapSource.Create(w, h, 120, 144, PixelFormats.Bgra32, null, pixels, w * 4);
+        desktop.Freeze();
+        var overlay = new Markshot.UI.OverlayWindow(desktop, new Int32Rect(-10000, -10000, w, h));
+        // Compose without showing a modal window, feeding desktop input, or touching the real clipboard.
+        var type = overlay.GetType();
+        type.GetField("_selection", Instance).SetValue(overlay, new Rect(7, 5, 3, 2));
+        type.GetField("_cornerRadius", Instance).SetValue(overlay, 0d);
+        var crop = (BitmapSource)type.GetMethod("Compose", Instance, null, Type.EmptyTypes, null).Invoke(overlay, null);
+        Remember(history, 1, crop);
+        var fade = (System.Windows.Controls.Image)overlay.FindName("BrightFade");
+        var translated = (System.Windows.Controls.Image)overlay.FindName("TranslatedImage");
+        fade.Source = translated.Source = desktop;
+        overlay.Close();
+        Check(fade.Source == null && translated.Source == null, "closing the capture releases hidden fade and translation image sources");
+        return new WeakReference(desktop);
     }
 
     static object NewHistory(int capacity = 20, long bytes = 1024) =>

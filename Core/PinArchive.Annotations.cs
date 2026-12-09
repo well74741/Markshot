@@ -49,6 +49,7 @@ public sealed partial class PinArchive
                 };
                 _w.Write((byte)tag);
                 Color(a.Color); Number(a.Thickness); _w.Write(a.Fill); Number(a.CornerRadius); Number(a.Opacity); Number(a.Rotation); _w.Write(a.Hidden); if (_schemaVersion >= 2) { _w.Write(a.FlipX); _w.Write(a.FlipY); }
+                if (_schemaVersion >= 3) Adjust(a.ElementAdjustment);
                 _w.Write(a.EraseMasks != null);
                 if (a.EraseMasks != null)
                 {
@@ -130,6 +131,7 @@ public sealed partial class PinArchive
                 };
                 a.Color = Color(); a.Thickness = Positive(); a.Fill = _r.ReadBoolean(); a.CornerRadius = Positive(); a.Opacity = Number(); a.Rotation = Number(); a.Hidden = _r.ReadBoolean();
                 if (_resources.SchemaVersion >= 2) { a.FlipX = _r.ReadBoolean(); a.FlipY = _r.ReadBoolean(); }
+                if (_resources.SchemaVersion >= 3) a.ElementAdjustment = Adjust();
                 if (_r.ReadBoolean())
                 {
                     var masks = Count(100_000); a.EraseMasks = new List<EraseStroke>(masks);

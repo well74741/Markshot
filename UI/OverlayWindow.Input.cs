@@ -193,7 +193,7 @@ public partial class OverlayWindow
 
         if (_tool is not AnnotationTool.None and not AnnotationTool.Select and not AnnotationTool.Eraser and not AnnotationTool.Cutout)
         {
-            var candidate = HitAnnotation(point);
+            var candidate = HitDrawingAnnotation(point);
             if (candidate != null && SameFamily(candidate, _tool))
             {
                 SelectAnnotation(candidate);

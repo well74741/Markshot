@@ -307,7 +307,7 @@ public partial class SettingsWindow : Window
             Dispatcher.BeginInvoke(() => PlaceClickKnob(animate: false), DispatcherPriority.Loaded); // the knob stays on its button
         };
         FloatActionsRow.MouseLeftButtonUp += (_, _) => Dispatcher.BeginInvoke(ApplyFloatRow, DispatcherPriority.Input);
-        _floatClick = FloatButtonWindow.Actions.Contains(_config.FloatClickAction) ? _config.FloatClickAction : "Capture";
+        _floatClick = FloatButtonWindow.ResolveClickAction(_config.FloatClickAction);
         BuildClickTrack();
         FloatSizeSlider.Value = Math.Round(Math.Clamp(_config.FloatIconSize, 1, 2) * 100);
         FloatSizeValue.Text = $"{FloatSizeSlider.Value:0}%";
@@ -563,12 +563,13 @@ public partial class SettingsWindow : Window
     /// <summary>The action a click on the floating button runs (tests).</summary>
     internal string FloatClickChoice => _floatClick;
 
-    private List<string> FloatKeys => FloatActionsRow.Children.OfType<FrameworkElement>().Select(tile => (string)tile.Tag).ToList();
+    private List<string> FloatKeys => FloatActionsRow.Children.OfType<FrameworkElement>()
+        .Select(tile => (string)tile.Tag).Append(AppConfig.NoFloatClickAction).ToList();
 
     private void BuildClickTrack()
     {
         FloatClickTrack.Children.Clear();
-        var count = FloatButtonWindow.Actions.Length;
+        var count = FloatKeys.Count;
         FloatClickTrack.Width = count * Tile;
         var line = new Border { Width = (count - 1) * Tile, Height = 3, CornerRadius = new CornerRadius(1.5), IsHitTestVisible = false };
         line.SetResourceReference(Border.BackgroundProperty, Theme.Key(0xFF3A3A3A));
@@ -588,6 +589,8 @@ public partial class SettingsWindow : Window
     {
         var index = Math.Max(0, FloatKeys.IndexOf(_floatClick));
         var left = index * Tile + Tile / 2 - _clickKnob.Width / 2;
+        System.Windows.Automation.AutomationProperties.SetItemStatus(FloatNoClickButton,
+            _floatClick == AppConfig.NoFloatClickAction ? "已选中" : "未选中");
         PaintClickPlate();
         if (animate)
         {
@@ -631,13 +634,14 @@ public partial class SettingsWindow : Window
     {
         var keys = FloatKeys;
         var index = Math.Clamp((int)Math.Round((x - Tile / 2) / Tile), 0, keys.Count - 1);
-        if (keys.Count == 0 || keys[index] == _floatClick)
-        {
-            PlaceClickKnob(animate: true);
-            return;
-        }
+        ChooseFloatClick(keys[index]);
+    }
 
-        _floatClick = keys[index];
+    private void FloatNoClick_Click(object sender, RoutedEventArgs e) => ChooseFloatClick(AppConfig.NoFloatClickAction);
+
+    private void ChooseFloatClick(string key)
+    {
+        _floatClick = key;
         PlaceClickKnob(animate: true);
     }
 
