@@ -114,7 +114,7 @@ static class Round60Test
             Check(Source("UI/OverlayWindow.Annotations.cs").Contains("InputLayer.Cursor = _hasSelection && !_selection.Contains(point)"), "outside the area the cursor no longer flickers");
         }
 
-        // ---- the editor: 元素样式 for shapes (opacity, corners), greyed rows, resets resting
+        // ---- the editor: 元素样式 for shapes, with a stable row layout and resets resting
         {
             var editor = new ImageEditorWindow(Grey(200, 120)) { Left = -4000, Top = -4000, ShowActivated = false };
             editor.Show();
@@ -126,13 +126,20 @@ static class Round60Test
             editor.SetPictureStyle("Opacity", 40);
             editor.SetPictureStyle("Radius", 8);
             editor.SetPictureStyle("Shadow", 20);
-            Check(Math.Abs(rect.Opacity - 0.4) < 0.001 && Math.Abs(rect.CornerRadius - 8) < 0.001, "a shape: opacity and corners from 元素样式");
-            var shadowRow = (FrameworkElement)typeof(ImageEditorWindow).GetField("_shadowRow", Any)!.GetValue(editor)!;
-            Check(!shadowRow.IsEnabled || shadowRow.Visibility != Visibility.Visible, "a shape: the picture-only rows rest");
+            editor.SetPictureStyle("Border", 4);
+            Check(Math.Abs(rect.Opacity - 0.4) < 0.001 && rect.CornerRadius == 8 && rect.ShadowSize == 20 && rect.BorderWidth == 4,
+                "a shape gets the new styles without losing its existing corners");
+            foreach (var row in new[] { "_shadowRow", "_borderRow", "_borderColorRow", "_opacityRow" })
+            {
+                var control = (FrameworkElement)typeof(ImageEditorWindow).GetField(row, Any)!.GetValue(editor)!;
+                Check(control.IsEnabled && control.Visibility == Visibility.Visible, $"a shape can use {row}");
+            }
             var adjustReset = (Button)typeof(ImageEditorWindow).GetField("_adjustReset", Any)!.GetValue(editor)!;
             Check(!adjustReset.IsEnabled, "调色's 重置 rests while nothing was changed");
             var source = Source("UI/ImageEditorWindow.cs");
-            Check(source.Contains("AnimateSectionHeight(_styleSection"), "the section eases to its new height when rows come and go");
+            var sliders = (System.Collections.Generic.Dictionary<string, (Slider Slider, TextBlock Value)>)typeof(ImageEditorWindow)
+                .GetField("_styleSliders", Any)!.GetValue(editor)!;
+            Check(sliders.Count == 3 && !sliders.ContainsKey("Radius"), "the sidebar hides 圆角 without dropping the stored value");
             Check(source.Contains("var flat = composed;") && source.Contains("var annotations = new List<Annotation>();"), "贴到屏幕: everything goes into the picture, no annotations kept");
             editor.CloseWithoutAsking();
         }

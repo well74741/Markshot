@@ -18,7 +18,7 @@ public sealed record PinArchiveState(PinSnapshot Snapshot, AnnotationHistory His
 public sealed partial class PinArchive
 {
     public const string Extension = ".markpin";
-    private const int Version = 3;
+    private const int Version = 4;
     private const long MaxMetadataBytes = 64L * 1024 * 1024;
     private const long MaxImageBytes = 512L * 1024 * 1024;
     public const long MaxPackageBytes = 512L * 1024 * 1024;

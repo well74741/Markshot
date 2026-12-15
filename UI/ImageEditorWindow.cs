@@ -57,7 +57,6 @@ public sealed partial class ImageEditorWindow : PinWindow
     private System.Windows.Shapes.Rectangle? _lockBody;
     private Border? _resetAllFooter;
     private FrameworkElement? _panelStack;
-    private FrameworkElement? _radiusRow;
     private FrameworkElement? _shadowRow;
     private FrameworkElement? _borderRow;
     private FrameworkElement? _borderColorRow;
@@ -777,11 +776,10 @@ public sealed partial class ImageEditorWindow : PinWindow
         fitRow.Children.Add(_fitMargin);
         fitRow.Children.Add(Label(" px"));
         stack.Children.Add(Section("画布与尺寸", Reset(EditGroup.Size, "回到改尺寸之前（之后做过其他图片操作时不可用，可用 Ctrl+Z 撤销）"), sizeRow, new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { _keepRatio, _snapMoves } }, fitRow, BackgroundRow()));
-        _radiusRow = StyleSlider("圆角", "Radius", 0, 120);
-        _shadowRow = StyleSlider("阴影", "Shadow", 0, 60);
-        _borderRow = StyleSlider("描边", "Border", 0, 24);
+        _shadowRow = StyleSlider("阴影", "Shadow", 60);
+        _borderRow = StyleSlider("描边", "Border", 24);
         _borderColorRow = BorderColorRow();
-        _opacityRow = StyleSlider("透明度", "Opacity", 0, 100);
+        _opacityRow = StyleSlider("透明度", "Opacity", 100);
         _styleSliders["Opacity"].Slider.Minimum = 5;
         _lockOriginalSwitch = new ToggleButton { Style = (Style)FindResource("PlateToggle"), IsChecked = _lockOriginalImage,
             ToolTip = "保护最初打开的图片，不能拖动、变形、擦除或删除；新增图片和批注仍可编辑" };
@@ -810,8 +808,8 @@ public sealed partial class ImageEditorWindow : PinWindow
         ShowLockIcon(_lockOriginalImage);
         _lockOriginalSwitch.Click += (_, _) => SetOriginalLock(_lockOriginalSwitch.IsChecked == true);
         _lockOriginalRow = new StackPanel { Margin = new Thickness(0, 0, 0, 10), Children = { _lockOriginalSwitch } };
-        _styleSection = Section("元素样式", null, _lockOriginalRow, _radiusRow, _shadowRow, _borderRow, _borderColorRow, _opacityRow);
-        // Always there (it rests while no picture is selected); 裁切与变形 takes its old place at the top.
+        _styleSection = Section("元素样式", null, _lockOriginalRow, _shadowRow, _borderRow, _borderColorRow, _opacityRow);
+        // Keep the rows in place across selections; unavailable controls only dim.
         ((UIElement)_styleSection.Tag).IsEnabled = false;
         stack.Children.Add(Section("裁切与变形", Reset(EditGroup.Cut, "回到裁切 / 变形之前（之后做过其他图片操作时不可用，可用 Ctrl+Z 撤销）"), cutRow));
         stack.Children.Add(Section("旋转与镜像", Reset(EditGroup.Turn, "回到旋转 / 镜像之前（之后做过其他图片操作时不可用，可用 Ctrl+Z 撤销）"), turnRow));
@@ -957,28 +955,13 @@ public sealed partial class ImageEditorWindow : PinWindow
         RefreshPanel();
     }
 
-    /// <summary>The selected pictures (a 多选 of pictures counts): what 元素样式's shadow / outline change.</summary>
-    private List<ImageAnnotation> StyledPictures => SelectedElements.OfType<ImageAnnotation>().ToList();
-
-    /// <summary>Everything 元素样式 can change: pictures, shapes, lines, text … (not the watermark or 抠除 holes).</summary>
+    /// <summary>Selected items for 元素样式; the underlying image lock still applies.</summary>
     private List<Annotation> StyledElements => SelectedElements.Where(item => item is not (WatermarkAnnotation or CutoutAnnotation)).ToList();
 
-    /// <summary>Rounded corners: a picture (not a free shape) or a rectangle.</summary>
+    // Keep interpreting old corner values without exposing a redundant sidebar control.
     private static bool HasCorners(Annotation item) => item is ImageAnnotation { IsShaped: false } or RectAnnotation;
 
-    /// <summary>A row applies to every selected element (others have it their own way: it greys out).</summary>
-    private bool StyleApplies(string key)
-    {
-        var elements = StyledElements;
-        return elements.Count > 0 && key switch
-        {
-            "Radius" => elements.All(HasCorners),
-            "Shadow" or "Border" => elements.All(item => item is ImageAnnotation), // a shape has its own stroke
-            _ => true
-        };
-    }
-
-    private FrameworkElement StyleSlider(string title, string key, double max, double maximum)
+    private FrameworkElement StyleSlider(string title, string key, double maximum)
     {
         var slider = new Slider { Minimum = 0, Maximum = maximum, IsMoveToPointEnabled = true };
         var value = new TextBlock { FontSize = 12, Width = 34, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = "0" };
@@ -1009,7 +992,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         var button = new Button { Style = (Style)Application.Current.FindResource("FooterButton"), MinWidth = 0, Width = 44, Height = 26, Padding = new Thickness(0), Content = _borderSwatch, ToolTip = "描边颜色" };
         button.Click += (_, _) =>
         {
-            if (StyledPictures.FirstOrDefault() is not { } first)
+            if (StyledElements.FirstOrDefault(item => item.SupportsDecoration) is not { } first)
             {
                 return;
             }
@@ -1032,14 +1015,13 @@ public sealed partial class ImageEditorWindow : PinWindow
         return row;
     }
 
-    /// <summary>元素样式 of the selected pictures (a slider drag is one undo step).</summary>
+    /// <summary>元素样式 of the selected items (a slider drag is one undo step).</summary>
     public void SetPictureStyle(string key, double value)
     {
         var elements = StyledElements;
-        if (elements.Count == 0 || !StyleApplies(key))
-        {
-            return;
-        }
+        if (key is "Shadow" or "Border") elements.RemoveAll(item => !item.SupportsDecoration);
+        if (elements.Count == 0 || (key == "Radius" && !elements.All(HasCorners)) ||
+            key is not ("Opacity" or "Radius" or "Shadow" or "Border")) return;
 
         _history.CheckpointCoalesced(Editor.Items, (elements[0], "style", key));
         foreach (var element in elements)
@@ -1049,36 +1031,31 @@ public sealed partial class ImageEditorWindow : PinWindow
                 case ("Opacity", _): element.Opacity = Math.Clamp(value / 100, 0.05, 1); break;
                 case ("Radius", ImageAnnotation picture): picture.Radius = value; break;
                 case ("Radius", RectAnnotation rect): rect.CornerRadius = value; break;
-                case ("Shadow", ImageAnnotation picture): picture.ShadowSize = value; break;
-                case ("Border", ImageAnnotation picture): picture.BorderWidth = value; break;
+                case ("Shadow", _): element.ShadowSize = Math.Clamp(value, 0, 60); break;
+                case ("Border", _): element.BorderWidth = Math.Clamp(value, 0, 24); break;
             }
         }
 
         UpdateUndoButtons();
-        RebuildMosaics();
+        if (elements.Any(item => item is ImageAnnotation)) RebuildMosaics();
         Editor.InvalidateVisual();
     }
 
     public void SetBorderColor(Color color)
     {
-        var pictures = StyledPictures;
-        if (pictures.Count == 0)
-        {
-            return;
-        }
+        var elements = StyledElements.Where(item => item.SupportsDecoration).ToList();
+        if (elements.Count == 0) return;
 
         _history.Checkpoint(Editor.Items);
-        foreach (var picture in pictures)
+        foreach (var element in elements)
         {
-            picture.BorderColor = color;
-            if (picture.BorderWidth < 0.5)
-            {
-                picture.BorderWidth = 4; // a colour chosen: the outline shows
-            }
+            element.BorderColor = color;
+            if (element.BorderWidth < 0.5) element.BorderWidth = 4;
         }
 
         UpdateUndoButtons();
         UpdateStylePanel();
+        if (elements.Any(item => item is ImageAnnotation)) RebuildMosaics();
         Editor.InvalidateVisual();
     }
 
@@ -1398,74 +1375,40 @@ public sealed partial class ImageEditorWindow : PinWindow
         Notice(done);
     }
 
-    /// <summary>元素样式 shows while pictures are selected, with the first one's values.</summary>
+    /// <summary>Keep all style rows visible; show the first compatible selected element's values.</summary>
     private void UpdateStylePanel()
     {
-        if (_styleSection == null)
-        {
-            return;
-        }
-
+        if (_styleSection == null) return;
         ApplyOriginalProtection();
-        var first = StyledElements.FirstOrDefault();
-        var controls = (UIElement)_styleSection.Tag;
-        controls.IsEnabled = true; // the lock switch must remain usable when locking clears the original's selection
-        controls.Opacity = 1;
+        var selected = StyledElements;
+        var first = selected.FirstOrDefault();
+        var decorated = selected.FirstOrDefault(item => item.SupportsDecoration);
+        ((UIElement)_styleSection.Tag).IsEnabled = true; // the lock still works when no element is selected
         if (_lockOriginalSwitch != null)
         {
             _lockOriginalSwitch.IsChecked = _lockOriginalImage;
             _lockOriginalSwitch.IsEnabled = Editor.Items.OfType<ImageAnnotation>().Any(p => p.IsInitialImage);
             ShowLockIcon(_lockOriginalImage);
         }
-        foreach (var row in new[] { _radiusRow, _shadowRow, _borderRow, _borderColorRow, _opacityRow })
-        {
-            if (row == null) continue;
-            row.IsEnabled = first != null;
-            row.Opacity = first == null ? 0.5 : 1;
-        }
-        var pictures = StyledPictures;
-        // Rows come and go with the kind of element (the section eases to its new height); rows that do not suit
-        // all the selected elements grey out.
-        AnimateSectionHeight(_styleSection, () =>
-        {
-            _radiusRow!.Visibility = first == null || StyledElements.Any(HasCorners) ? Visibility.Visible : Visibility.Collapsed;
-            var pictureRows = first == null || pictures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            _shadowRow!.Visibility = pictureRows;
-            _borderRow!.Visibility = pictureRows;
-            _borderColorRow!.Visibility = pictureRows;
-        });
-        foreach (var (row, key) in new[] { (_radiusRow!, "Radius"), (_shadowRow!, "Shadow"), (_borderRow!, "Border"), (_borderColorRow!, "Border") })
-        {
-            var on = first != null && StyleApplies(key);
-            row.IsEnabled = on;
-            row.Opacity = on ? 1 : 0.4;
-        }
 
-        if (first == null)
+        foreach (var row in new[] { _shadowRow!, _borderRow!, _borderColorRow! })
         {
-            return;
+            row.IsEnabled = decorated != null;
+            row.Opacity = decorated != null ? 1 : 0.5;
         }
-
-        var firstPicture = pictures.FirstOrDefault();
-        var syncingStyle = _syncingControls;
-        _syncingControls = true;
-        _styleSliders["Opacity"].Slider.Value = Math.Round(first.Opacity * 100);
-        _styleSliders["Radius"].Slider.Value = first is RectAnnotation corner ? corner.CornerRadius : firstPicture?.Radius ?? 0;
-        _syncingControls = syncingStyle;
-        if (firstPicture == null)
-        {
-            return;
-        }
-
-        first = firstPicture;
+        _opacityRow!.IsEnabled = first != null;
+        _opacityRow.Opacity = first != null ? 1 : 0.5;
 
         var syncing = _syncingControls;
         _syncingControls = true;
-        _styleSliders["Radius"].Slider.Value = ((ImageAnnotation)first).Radius;
-        _styleSliders["Shadow"].Slider.Value = ((ImageAnnotation)first).ShadowSize;
-        _styleSliders["Border"].Slider.Value = ((ImageAnnotation)first).BorderWidth;
-        _borderSwatch.Background = new SolidColorBrush(((ImageAnnotation)first).BorderColor);
-        _syncingControls = syncing;
+        try
+        {
+            _styleSliders["Opacity"].Slider.Value = Math.Round((first?.Opacity ?? 1) * 100);
+            _styleSliders["Shadow"].Slider.Value = decorated?.ShadowSize ?? 0;
+            _styleSliders["Border"].Slider.Value = decorated?.BorderWidth ?? 0;
+            _borderSwatch.Background = new SolidColorBrush(decorated?.BorderColor ?? Colors.White);
+        }
+        finally { _syncingControls = syncing; }
     }
 
     private FrameworkElement AdjustSlider(string title, string key, double min, double max, double start)
@@ -2031,7 +1974,7 @@ public sealed partial class ImageEditorWindow : PinWindow
     private string? _mosaicKey;
 
     private string PictureKey() => string.Join(";", Editor.Items.OfType<ImageAnnotation>().Select(p =>
-        $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Image)},{p.Rect},{p.Rotation},{p.Opacity},{p.Hidden},{p.Radius},{p.ShadowSize},{p.BorderWidth},{p.EraseMasks?.Count ?? 0}")) + $"|{_baseImage.PixelWidth}x{_baseImage.PixelHeight}";
+        $"{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p.Image)},{p.Rect},{p.Rotation},{p.Opacity},{p.Hidden},{p.Radius},{p.ShadowSize},{p.BorderWidth},{p.BorderColor},{p.EraseMasks?.Count ?? 0}")) + $"|{_baseImage.PixelWidth}x{_baseImage.PixelHeight}";
 
     // The colour-key tool deliberately samples picture layers, not pen or shape marks.
     private BitmapSource EyedropSource => MosaicSource;
@@ -2189,14 +2132,8 @@ public sealed partial class ImageEditorWindow : PinWindow
             .Aggregate(Rect.Empty, (union, item) =>
             {
                 var b = AnnotationEditor.RotatedBounds(item);
-                if (item is ImageAnnotation picture)
-                {
-                    b.Inflate(picture.StyleReach, picture.StyleReach); // its shadow
-                }
-                else
-                {
-                    b.Inflate(item.Thickness / 2 + 1, item.Thickness / 2 + 1);
-                }
+                var reach = item.StyleReach + (item is ImageAnnotation ? 0 : item.Thickness / 2 + 1);
+                b.Inflate(reach, reach);
 
                 union.Union(b);
                 return union;
@@ -2676,52 +2613,6 @@ public sealed partial class ImageEditorWindow : PinWindow
 
     private Button? _adjustReset;
     private Button? _resetAllButton;
-
-    /// <summary>A section changes its rows: it eases from its old height to the new one instead of jumping.</summary>
-    private static void AnimateSectionHeight(FrameworkElement section, Action change)
-    {
-        var before = section.ActualHeight;
-        var rows = section.Tag is Panel body ? body.Children.Cast<UIElement>().ToList() : new List<UIElement>();
-        var shownBefore = rows.Select(row => row.Visibility).ToList();
-        change();
-        if (rows.Select(row => row.Visibility).SequenceEqual(shownBefore))
-        {
-            return; // nothing came or went: a running slide goes on (it was cut short by a second call)
-        }
-
-        if (before <= 0 || !section.IsLoaded)
-        {
-            return;
-        }
-
-        // Rows that appear fade in while the section opens.
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (shownBefore[i] != Visibility.Visible && rows[i].Visibility == Visibility.Visible && rows[i] is FrameworkElement appeared)
-            {
-                appeared.Opacity = 0;
-                appeared.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, Motion.Fast));
-            }
-        }
-
-        section.BeginAnimation(HeightProperty, null);
-        section.Height = double.NaN;
-        // Its new height (a layout pass now; nothing is drawn before the slide starts from the old height).
-        section.UpdateLayout();
-        var after = section.ActualHeight;
-        if (Math.Abs(after - before) < 1)
-        {
-            return;
-        }
-
-        var grow = new System.Windows.Media.Animation.DoubleAnimation(before, after, Motion.Fast) { EasingFunction = Motion.Ease };
-        grow.Completed += (_, _) =>
-        {
-            section.BeginAnimation(HeightProperty, null);
-            section.Height = double.NaN; // back to its own height
-        };
-        section.BeginAnimation(HeightProperty, grow);
-    }
 
     private protected override BitmapSource ComposeEditedImage()
     {

@@ -514,14 +514,15 @@ static class AnnotateTest
             var items2 = ((AnnotationEditor)Get(se2, "Editor")).Items;
             var photo = items2.OfType<ImageAnnotation>().First();
             var styleSection = (FrameworkElement)typeof(ImageEditorWindow).GetField("_styleSection", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!;
-            Check(styleSection.Visibility == Visibility.Visible && !((FrameworkElement)typeof(ImageEditorWindow).GetField("_radiusRow", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!).IsEnabled, "元素样式 always shown, resting while no picture is selected");
+            var shadowRow = (FrameworkElement)typeof(ImageEditorWindow).GetField("_shadowRow", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!;
+            Check(styleSection.Visibility == Visibility.Visible && !shadowRow.IsEnabled, "元素样式 always shown, resting while no picture is selected");
             var heightBefore = styleSection.ActualHeight;
             se2.SelectElements(new Annotation[] { photo });
             Pump(100);
             Check(((UIElement)styleSection.Tag).IsEnabled && Math.Abs(styleSection.ActualHeight - heightBefore) < 40, "… usable for a selected picture, without the panel jumping");
             se2.SelectElements(Array.Empty<Annotation>());
             Pump(100);
-            Check(styleSection.Visibility == Visibility.Visible && !((FrameworkElement)typeof(ImageEditorWindow).GetField("_radiusRow", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!).IsEnabled, "… and resting again when nothing is selected");
+            Check(styleSection.Visibility == Visibility.Visible && !shadowRow.IsEnabled, "… and resting again when nothing is selected");
             se2.SelectElements(new Annotation[] { photo });
             Pump(400);
             var footer = (FrameworkElement)typeof(ImageEditorWindow).GetField("_resetAllFooter", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!;
@@ -592,11 +593,12 @@ static class AnnotateTest
             }
 
             var cutShape = new ImageAnnotation { Image = ImageOps.FromPixels(discPixels, 100, 100), Rect = new Rect(20, 10, 100, 100) };
-            var radiusRow = (FrameworkElement)typeof(ImageEditorWindow).GetField("_radiusRow", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!;
-            Check(radiusRow.Visibility == Visibility.Visible, "a rectangular picture has 圆角");
+            var styleSliders = (System.Collections.Generic.Dictionary<string, (Slider Slider, TextBlock Value)>)typeof(ImageEditorWindow)
+                .GetField("_styleSliders", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(se2)!;
+            Check(!styleSliders.ContainsKey("Radius"), "圆角 stays hidden for a rectangular picture");
             items2.Add(cutShape);
             se2.SelectElements(new Annotation[] { cutShape });
-            Check(cutShape.IsShaped && radiusRow.Visibility != Visibility.Visible && styleSection.Visibility == Visibility.Visible, "a free shape: no 圆角 row, 阴影 and 描边 stay");
+            Check(cutShape.IsShaped && shadowRow.IsEnabled && styleSliders["Border"].Slider.IsEnabled, "a free shape: 阴影 and 描边 stay enabled");
             cutShape.Radius = 30; // set earlier, before it was cut
             cutShape.BorderWidth = 6;
             cutShape.BorderColor = Colors.Lime;
@@ -631,7 +633,7 @@ static class AnnotateTest
             using (var sampleFile = System.IO.File.Create("element_style_shape.png")) sampleEncoder.Save(sampleFile);
             items2.Remove(cutShape);
             se2.SelectElements(new Annotation[] { items2.OfType<ImageAnnotation>().First() });
-            Check(radiusRow.Visibility == Visibility.Visible, "back on a rectangle: 圆角 again");
+            Check(shadowRow.IsEnabled && styleSliders["Border"].Slider.IsEnabled, "returning to a rectangular picture keeps the same style controls");
 
             // the shadow reaches past a smaller picture
             var small = new ImageAnnotation { Image = Blank(60, 40), Rect = new Rect(70, 40, 60, 40) };

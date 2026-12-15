@@ -42,6 +42,16 @@ public abstract class Annotation
 
     public double Opacity { get; set; } = 1.0;
 
+    public double ShadowSize { get; set; }
+    public double BorderWidth { get; set; }
+    public Color BorderColor { get; set; } = Colors.White;
+
+    internal bool SupportsDecoration => this is ImageAnnotation or RectAnnotation or EllipseAnnotation or ArrowAnnotation
+        or LineAnnotation or TextAnnotation or NumberAnnotation or PenAnnotation and not CutoutAnnotation;
+
+    /// <summary>Extra canvas room occupied by the shadow or an external outline.</summary>
+    public virtual double StyleReach => Math.Max(ShadowSize > 0.5 ? ShadowSize * 1.4 : 0, BorderWidth);
+
     // A colour grade changes the rendered paints, not the element's editable style or geometry.
     private ImageAdjust? _elementAdjustment;
     private ImageOps.ColourMap? _colourMap;
@@ -1226,14 +1236,8 @@ public sealed class ImageAnnotation : Annotation
     /// <summary>元素样式 (canvas pixels): rounded corners, a soft drop shadow below, an outline drawn inside the edge.</summary>
     public double Radius { get; set; }
 
-    public double ShadowSize { get; set; }
-
-    public double BorderWidth { get; set; }
-
-    public Color BorderColor { get; set; } = Colors.White;
-
-    /// <summary>How far the style reaches past the picture (the shadow; a shape's outline lies outside it too).</summary>
-    public double StyleReach => Math.Max(ShadowSize > 0.5 ? ShadowSize * 1.4 : 0, BorderWidth > 0.25 && IsShaped ? BorderWidth : 0);
+    /// <summary>Flat rectangular pictures have an inset border; cut-outs have an external border.</summary>
+    public override double StyleReach => Math.Max(ShadowSize > 0.5 ? ShadowSize * 1.4 : 0, BorderWidth > 0.25 && IsShaped ? BorderWidth : 0);
 
     private BitmapSource? _shapeOf;
     private bool _shaped;

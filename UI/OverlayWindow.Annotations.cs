@@ -271,6 +271,9 @@ public partial class OverlayWindow
         replacement.Opacity = old.Opacity;
         replacement.Rotation = old.Rotation;
         replacement.ElementAdjustment = old.ElementAdjustment;
+        replacement.ShadowSize = old.ShadowSize;
+        replacement.BorderWidth = old.BorderWidth;
+        replacement.BorderColor = old.BorderColor;
         var index = Editor.Items.IndexOf(old);
         if (index < 0)
         {

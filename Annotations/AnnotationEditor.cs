@@ -363,7 +363,8 @@ public sealed class AnnotationEditor : FrameworkElement
         if (liveEraser != null && !annotation.Protected && annotation.Erasable && !bounds.IsEmpty)
         {
             var area = RotatedBounds(annotation);
-            area.Inflate(annotation.Thickness * 2 + 4, annotation.Thickness * 2 + 4);
+            var reach = annotation.Thickness * 2 + 4 + annotation.StyleReach;
+            area.Inflate(reach, reach);
             if (area.IntersectsWith(liveEraser.Bounds))
             {
                 PushErase(dc, liveEraser, liveStrength, Room(area), livePoints, liveWidth, liveSoftness);
@@ -412,7 +413,7 @@ public sealed class AnnotationEditor : FrameworkElement
         }
         else
         {
-            annotation.Draw(dc);
+            ElementDecoration.Draw(dc, annotation);
         }
 
         for (var i = 0; i < pops; i++)

@@ -91,6 +91,7 @@ static class Program
         if (mode == "off-canvas-draw") OffCanvasDrawRegression.Run();
         if (mode == "shape-over-fill") ShapeOverFillTest.Run();
         if (mode == "editor-colour-selection") EditorColourSelectionTest.Run();
+        if (mode == "editor-element-style") EditorElementStyleTest.Run();
         if (mode == "quicktray") QuickTrayTest.Run();
         if (mode == "mtprobe") MtProbe.Run();
         if (mode == "pageprobe") PageProbe.Run();
