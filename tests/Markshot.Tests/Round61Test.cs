@@ -143,20 +143,27 @@ static class Round61Test
                 "the element below the hole is cut there; the one drawn after it is not");
         }
 
-        // ---- the editor: its title shows the version; 元素样式 eases; the floating button's 显示贴图
+        // ---- the editor: its title shows the version; 元素样式 keeps its layout; the floating button's 显示贴图
         {
             var editor = new ImageEditorWindow(Grey(200, 120)) { Left = -4000, Top = -4000, ShowActivated = false };
             editor.Show();
             Pump(300);
             Check(editor.Title.Contains(AppVersion.Display.Split('+')[0]), $"the editor's title shows the version ({editor.Title})");
             var rect = new RectAnnotation { Rect = new Rect(10, 10, 40, 30) };
-            ((AnnotationEditor)Get(editor, "Editor")!).Items.Add(rect);
+            var items = ((AnnotationEditor)Get(editor, "Editor")!).Items;
+            items.Add(rect);
             var section = (FrameworkElement)Get(editor, "_styleSection")!;
-            editor.SelectElements(new Annotation[] { rect });
-            Pump(30);
-            var easing = section.HasAnimatedProperties;
-            Pump(400);
-            Check(easing && !section.HasAnimatedProperties, "元素样式 slides to its new size when another kind is selected");
+            var rows = new[] { "_shadowRow", "_borderRow", "_borderColorRow", "_opacityRow" }
+                .Select(name => (FrameworkElement)Get(editor, name)!).ToArray();
+            editor.SelectElements(new[] { items.OfType<ImageAnnotation>().First() });
+            editor.UpdateLayout();
+            var photoHeight = section.ActualHeight;
+            var availableForPhoto = rows.All(row => row.Visibility == Visibility.Visible && row.IsEnabled);
+            editor.SelectElements(new[] { rect });
+            editor.UpdateLayout();
+            Check(photoHeight > 0 && Math.Abs(section.ActualHeight - photoHeight) < 1 && availableForPhoto &&
+                rows.All(row => row.Visibility == Visibility.Visible && row.IsEnabled),
+                "元素样式 keeps the same layout and all style rows enabled when switching from an image to a shape");
             editor.CloseWithoutAsking();
 
             var config = new AppConfig();

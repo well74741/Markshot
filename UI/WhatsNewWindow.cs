@@ -7,7 +7,7 @@ public static class ReleaseNotes
 {
     public static readonly (string Version, string[] Lines)[] All =
     {
-        ("0.8.95", new[]
+        ("0.8.96", new[]
         {
             "图片编辑器「元素样式」开放图形、文字和笔迹的阴影、描边和透明度，支持多选一起调节",
             "圆角设置从右侧面板隐藏，保留已有圆角；阴影和描边沿元素轮廓绘制，元素仍可编辑",
