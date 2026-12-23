@@ -9,7 +9,11 @@ internal static class AnnotationStyler
     public static void Apply(Annotation annotation, AnnotationToolbar toolbar, BitmapSource? mosaicSource)
     {
         var stroke = toolbar.StrokeEnabled ? toolbar.StrokeWidth : 0;
-        if (annotation is not WatermarkAnnotation)
+        if (PenAnnotation.IsHighlighter(annotation))
+        {
+            annotation.HighlighterOpacity = Math.Clamp(toolbar.HighlighterOpacity, 0.05, 1);
+        }
+        else if (annotation is not WatermarkAnnotation)
         {
             annotation.Opacity = toolbar.ElementOpacity;
         }

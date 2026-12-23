@@ -148,6 +148,24 @@ public partial class PinWindow
             InputLayer.Cursor = ToolCursors.Get(_tool, _thickness, _color, CursorScale, _number);
         }
 
+        // Highlighter transparency is one setting for every highlighter stroke on the canvas.
+        if (_tool == AnnotationTool.Highlighter || _selected is PenAnnotation { Highlight: true } and not CutoutAnnotation and not PolylineAnnotation)
+        {
+            var targetOpacity = Math.Clamp(Toolbar.HighlighterOpacity, 0.05, 1);
+            var strokes = Editor.Items.Where(PenAnnotation.IsHighlighter).ToList();
+            if (strokes.Any(stroke => Math.Abs(stroke.HighlighterOpacity - targetOpacity) > 0.0001))
+            {
+                _history.CheckpointCoalesced(Editor.Items, _selected ?? (object)"highlighter-opacity");
+                foreach (var stroke in strokes)
+                {
+                    stroke.HighlighterOpacity = targetOpacity;
+                }
+
+                UpdateUndoButtons();
+                Editor.InvalidateVisual();
+            }
+        }
+
         if (_textEditor.Target is { } editing)
         {
             AnnotationStyler.Apply(editing, Toolbar, MosaicSource);
@@ -343,6 +361,7 @@ public partial class PinWindow
                 return;
             case (PenAnnotation pen, AnnotationTool.Highlighter):
                 pen.Highlight = true;
+                pen.HighlighterOpacity = Toolbar.HighlighterOpacity;
                 SelectAnnotation(pen);
                 return;
         }
@@ -2106,6 +2125,7 @@ public partial class PinWindow
             AnnotationTool.MosaicBrush => Math.Clamp(_thickness + step * 2, 4, 80),
             AnnotationTool.Watermark => Math.Clamp(_thickness + step * 2, 10, 120),
             AnnotationTool.Eraser or AnnotationTool.Cutout => Math.Clamp(_thickness + step * 2, 4, 80),
+            AnnotationTool.Pen or AnnotationTool.Highlighter => Math.Clamp(Math.Round(_thickness) + step, 1, 100),
             _ => Math.Clamp(Math.Round(_thickness) + step, 1, 16) // one notch = one size (it was 0.5: 2–3 notches per visible step)
         };
 
@@ -2121,7 +2141,8 @@ public partial class PinWindow
             return;
         }
 
-        _history.CheckpointCoalesced(Editor.Items, (opacity ? "opacity" : "wheel", _selected));
+        var highlighterOpacity = opacity && PenAnnotation.IsHighlighter(_selected);
+        _history.CheckpointCoalesced(Editor.Items, highlighterOpacity ? (object)"highlighter-opacity" : (opacity ? "opacity" : "wheel", _selected));
         UpdateUndoButtons();
         if (opacity)
         {
@@ -2129,6 +2150,16 @@ public partial class PinWindow
             {
                 _selected.Opacity = Math.Clamp(Math.Round(_selected.Opacity + Math.Sign(delta) * 0.05, 2), 0.05, 1);
                 Toolbar.SyncFrom(_selected);
+            }
+            else if (highlighterOpacity)
+            {
+                var target = AnnotationOps.WheelOpacity(_selected.HighlighterOpacity, delta);
+                foreach (var stroke in Editor.Items.Where(PenAnnotation.IsHighlighter))
+                {
+                    stroke.HighlighterOpacity = target;
+                }
+
+                Toolbar.SetOpacity(target);
             }
             else
             {

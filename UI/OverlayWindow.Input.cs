@@ -1761,6 +1761,7 @@ public partial class OverlayWindow
             AnnotationTool.MosaicBrush => Math.Clamp(_thickness + step * 2, 4, 80),
             AnnotationTool.Watermark => Math.Clamp(_thickness + step * 2, 10, 120),
             AnnotationTool.Eraser or AnnotationTool.Cutout => Math.Clamp(_thickness + step * 2, 4, 80),
+            AnnotationTool.Pen or AnnotationTool.Highlighter => Math.Clamp(Math.Round(_thickness) + step, 1, 100),
             _ => Math.Clamp(Math.Round(_thickness) + step, 1, 16) // one notch = one size (it was 0.5: 2–3 notches per visible step)
         };
 
@@ -1776,7 +1777,8 @@ public partial class OverlayWindow
             return;
         }
 
-        _history.CheckpointCoalesced(Editor.Items, (opacity ? "opacity" : "wheel", _selectedAnnotation));
+        var highlighterOpacity = opacity && PenAnnotation.IsHighlighter(_selectedAnnotation);
+        _history.CheckpointCoalesced(Editor.Items, highlighterOpacity ? (object)"highlighter-opacity" : (opacity ? "opacity" : "wheel", _selectedAnnotation));
         UpdateUndoButtons();
         if (opacity)
         {
@@ -1784,6 +1786,16 @@ public partial class OverlayWindow
             {
                 _selectedAnnotation.Opacity = Math.Clamp(Math.Round(_selectedAnnotation.Opacity + Math.Sign(delta) * 0.05, 2), 0.05, 1);
                 Toolbar.SyncFrom(_selectedAnnotation);
+            }
+            else if (highlighterOpacity)
+            {
+                var target = AnnotationOps.WheelOpacity(_selectedAnnotation.HighlighterOpacity, delta);
+                foreach (var stroke in Editor.Items.Where(PenAnnotation.IsHighlighter))
+                {
+                    stroke.HighlighterOpacity = target;
+                }
+
+                Toolbar.SetOpacity(target);
             }
             else
             {

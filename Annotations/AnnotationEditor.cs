@@ -263,8 +263,21 @@ public sealed class AnnotationEditor : FrameworkElement
         ImageAnnotation.Scaling = PictureScaling;
         try
         {
-            foreach (var (annotation, above) in Layered(Items, Preview as SpotlightAnnotation))
+            var layers = Layered(Items, Preview as SpotlightAnnotation).ToList();
+            var previewHighlighter = PenAnnotation.IsHighlighter(Preview);
+            var highlighters = layers.Where(layer => PenAnnotation.IsHighlighter(layer.Item)).ToList();
+            if (previewHighlighter) highlighters.Add((Preview!, null));
+            var highlighterDrawn = false;
+            foreach (var (annotation, above) in layers)
             {
+                if (PenAnnotation.IsHighlighter(annotation))
+                {
+                    if (highlighterDrawn) continue;
+                    highlighterDrawn = true;
+                    DrawHighlighterGroup(dc, highlighters, live, LiveEraserStrength, LiveEraser, LiveEraserWidth, LiveEraserSoftness);
+                    continue;
+                }
+
                 if (above != null)
                 {
                     dc.PushClip(above);
@@ -277,16 +290,52 @@ public sealed class AnnotationEditor : FrameworkElement
                     dc.Pop();
                 }
             }
+
+            if (!highlighterDrawn && highlighters.Count > 0)
+            {
+                DrawHighlighterGroup(dc, highlighters, live, LiveEraserStrength, LiveEraser, LiveEraserWidth, LiveEraserSoftness);
+            }
         }
         finally
         {
             ImageAnnotation.Scaling = previousScaling;
         }
 
-        if (Preview != null)
+        if (Preview != null && !PenAnnotation.IsHighlighter(Preview))
         {
             DrawItem(dc, Preview); // a spotlight being drawn joined the others' group above (drawn by its first one)
         }
+    }
+
+    /// <summary>All highlighter strokes share one opacity, so crossing or retracing them never darkens the overlap.</summary>
+    private static void DrawHighlighterGroup(DrawingContext dc, IReadOnlyList<(Annotation Item, Geometry? Above)> items, Geometry? liveEraser = null,
+        double liveStrength = 1, IReadOnlyList<Point>? livePoints = null, double liveWidth = 0, double liveSoftness = 0)
+    {
+        var visible = items.Where(entry => !entry.Item.Hidden).ToList();
+        if (visible.Count == 0) return;
+        var opacity = Math.Clamp(visible.Max(entry => entry.Item.HighlighterOpacity), 0.05, 1);
+        if (visible.Count == 1)
+        {
+            // One stroke needs no opacity layer: its own brush carries the alpha, so live drawing
+            // stays as cheap as the ordinary pen (the common case while a highlighter stroke is drawn).
+            var (item, above) = visible[0];
+            if (above != null) dc.PushClip(above);
+            DrawItem(dc, item, liveEraser, null, liveStrength, livePoints, liveWidth, liveSoftness,
+                opacityOverride: opacity * item.StyleOpacity);
+            if (above != null) dc.Pop();
+            return;
+        }
+
+        var pushed = opacity < 0.999;
+        if (pushed) dc.PushOpacity(opacity);
+        foreach (var (item, above) in visible)
+        {
+            if (above != null) dc.PushClip(above);
+            DrawItem(dc, item, liveEraser, null, liveStrength, livePoints, liveWidth, liveSoftness, opacityOverride: item.StyleOpacity);
+            if (above != null) dc.Pop();
+        }
+
+        if (pushed) dc.Pop();
     }
 
     /// <summary>Canvas-aligned union of the actual turned members' bounds.</summary>
@@ -329,7 +378,8 @@ public sealed class AnnotationEditor : FrameworkElement
     /// cut out. Used by the canvas, the capture output and the pin composition.
     /// </summary>
     public static void DrawItem(DrawingContext dc, Annotation annotation, Geometry? liveEraser = null, Brush? highlight = null,
-        double liveStrength = 1, IReadOnlyList<Point>? livePoints = null, double liveWidth = 0, double liveSoftness = 0)
+        double liveStrength = 1, IReadOnlyList<Point>? livePoints = null, double liveWidth = 0, double liveSoftness = 0,
+        double? opacityOverride = null)
     {
         if (annotation.Hidden)
         {
@@ -400,20 +450,34 @@ public sealed class AnnotationEditor : FrameworkElement
         }
 
         // The colour panel's opacity is independent of the editable element-style opacity.
-        var opacity = (annotation.Opacity < 0.999 ? Math.Clamp(annotation.Opacity, 0.05, 1) : 1) * annotation.ColourOpacity;
-        if (annotation is not WatermarkAnnotation && opacity < 0.999)
+        // Highlighters share one layer opacity (see DrawHighlighterGroup); an individual
+        // element-style opacity still applies on top of it.
+        var opacity = opacityOverride ?? (PenAnnotation.IsHighlighter(annotation)
+            ? Math.Clamp(annotation.HighlighterOpacity, 0.05, 1) * annotation.StyleOpacity
+            : annotation.StyleOpacity);
+        if (annotation.GetType() == typeof(PenAnnotation) && annotation is PenAnnotation pen &&
+            annotation.ShadowSize <= 0.5 && annotation.BorderWidth <= 0.25)
         {
-            dc.PushOpacity(opacity);
-            pops++;
-        }
-
-        if (annotation is WatermarkAnnotation watermark)
-        {
-            watermark.Draw(dc, highlight);
+            // Hard strokes draw their alpha straight into the brush (no offscreen opacity layer);
+            // soft strokes compose their layers once, then apply the shared opacity.
+            pen.DrawWithOpacity(dc, opacity);
         }
         else
         {
-            ElementDecoration.Draw(dc, annotation);
+            if (annotation is not WatermarkAnnotation && opacity < 0.999)
+            {
+                dc.PushOpacity(opacity);
+                pops++;
+            }
+
+            if (annotation is WatermarkAnnotation watermark)
+            {
+                watermark.Draw(dc, highlight);
+            }
+            else
+            {
+                ElementDecoration.Draw(dc, annotation);
+            }
         }
 
         for (var i = 0; i < pops; i++)
@@ -543,8 +607,19 @@ public sealed class AnnotationEditor : FrameworkElement
     /// <summary>Draws the elements (in paint order, cut by the holes above each).</summary>
     public static void DrawLayers(DrawingContext dc, IReadOnlyList<Annotation> items)
     {
-        foreach (var (annotation, above) in Layered(items))
+        var layers = Layered(items).ToList();
+        var highlighters = layers.Where(layer => PenAnnotation.IsHighlighter(layer.Item)).ToList();
+        var highlighterDrawn = false;
+        foreach (var (annotation, above) in layers)
         {
+            if (PenAnnotation.IsHighlighter(annotation))
+            {
+                if (highlighterDrawn) continue;
+                highlighterDrawn = true;
+                DrawHighlighterGroup(dc, highlighters);
+                continue;
+            }
+
             if (above != null)
             {
                 dc.PushClip(above);

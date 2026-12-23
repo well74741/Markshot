@@ -54,6 +54,7 @@ public partial class AnnotationToolbar : UserControl
     private double _watermarkOpacity = 0.25;
     private double _watermarkAngle = -24;
     private double _eraserOpacity = 1;
+    private double _highlighterOpacity = PenAnnotation.DefaultHighlighterOpacity;
     private double _opacity = 1;
 
     // Each tool remembers its own opacity too (Ctrl+wheel presets it).
@@ -313,6 +314,13 @@ public partial class AnnotationToolbar : UserControl
     /// <summary>Opacity of new / selected elements (0.05–1).</summary>
     public double ElementOpacity => _opacity;
 
+    /// <summary>Opacity shared by all highlighter strokes (0.05–1, default 50 %).</summary>
+    public double HighlighterOpacity => _highlighterOpacity;
+
+    private bool HighlighterActive => _tool == AnnotationTool.Highlighter || _selection is PenAnnotation { Highlight: true } and not CutoutAnnotation and not PolylineAnnotation;
+
+    private double ActiveOpacity => WatermarkActive ? _watermarkOpacity : HighlighterActive ? _highlighterOpacity : _opacity;
+
     /// <summary>The watermark keeps its own 透明度 slider.</summary>
     private bool WatermarkActive => _selection is WatermarkAnnotation || (_selection == null && _tool == AnnotationTool.Watermark);
 
@@ -325,12 +333,30 @@ public partial class AnnotationToolbar : UserControl
             return;
         }
 
+        if (HighlighterActive)
+        {
+            OpacitySlider.Value = Math.Clamp(Math.Round(_highlighterOpacity * 100) + Math.Sign(delta) * 5, OpacitySlider.Minimum, OpacitySlider.Maximum);
+            return;
+        }
+
         SetOpacity(_opacity + Math.Sign(delta) * 0.05);
     }
 
     /// <summary>Sets the opacity (Ctrl+wheel); remembered for the current tool or follows the selection.</summary>
     public void SetOpacity(double opacity, bool remember = true)
     {
+        if (HighlighterActive)
+        {
+            _highlighterOpacity = Math.Clamp(Math.Round(opacity, 2), 0.05, 1);
+            var configuring = _configuring;
+            _configuring = true;
+            OpacitySlider.Value = Math.Round(_highlighterOpacity * 100);
+            OpacityValue.Text = $"{Math.Round(_highlighterOpacity * 100)}%";
+            _configuring = configuring;
+            UpdateSwatches();
+            return;
+        }
+
         _opacity = Math.Clamp(Math.Round(opacity, 2), 0.05, 1);
         if (remember && _selection == null && _tool is not AnnotationTool.None and not AnnotationTool.Select)
         {
@@ -652,8 +678,9 @@ public partial class AnnotationToolbar : UserControl
 
         // The custom button always previews the current colour at the current opacity.
         var custom = !Palette.Contains(_color);
-        CustomColorInner.Fill = new SolidColorBrush(Color.FromArgb((byte)Math.Round(_opacity * 255), _color.R, _color.G, _color.B));
-        var percent = (int)Math.Round((WatermarkActive ? _watermarkOpacity : _opacity) * 100);
+        var activeOpacity = ActiveOpacity;
+        CustomColorInner.Fill = new SolidColorBrush(Color.FromArgb((byte)Math.Round(activeOpacity * 255), _color.R, _color.G, _color.B));
+        var percent = (int)Math.Round(activeOpacity * 100);
         OpacityHint.Text = $"{percent}%";
         OpacityHint.Visibility = percent < 100 ? Visibility.Visible : Visibility.Collapsed;
         CustomColorButton.ToolTip = $"自定义颜色 #{_color.R:X2}{_color.G:X2}{_color.B:X2} · 透明度 {percent}%（Ctrl+滚轮）";
@@ -752,7 +779,13 @@ public partial class AnnotationToolbar : UserControl
 
             case ToolFamily.Pen:
                 PenVariants.Visibility = Visibility.Visible;
+                WidthSlider.Maximum = 100;
                 SoftnessGroup.Visibility = Visibility.Visible;
+                if (tool == AnnotationTool.Highlighter || annotation is PenAnnotation { Highlight: true } and not CutoutAnnotation and not PolylineAnnotation)
+                {
+                    OpacityGroup.Visibility = Visibility.Visible;
+                }
+
                 ShowSoftness(tool is AnnotationTool.None or AnnotationTool.Select && annotation is PenAnnotation stroke
                     ? stroke.Softness * 100
                     : App.Config?.PenSoftness ?? 0);
@@ -859,7 +892,8 @@ public partial class AnnotationToolbar : UserControl
             LevelSlider.Value = Math.Clamp(_mosaicLevel, LevelSlider.Minimum, LevelSlider.Maximum);
             LevelValue.Text = ((int)Math.Round(_mosaicLevel)).ToString(CultureInfo.InvariantCulture);
             ShowBlur();
-            var shownOpacity = tool is AnnotationTool.Eraser or AnnotationTool.Cutout ? _eraserOpacity : _watermarkOpacity;
+            var shownOpacity = tool is AnnotationTool.Eraser or AnnotationTool.Cutout ? _eraserOpacity
+                : tool == AnnotationTool.Highlighter ? _highlighterOpacity : _watermarkOpacity;
             OpacitySlider.Value = Math.Round(shownOpacity * 100);
             OpacityValue.Text = $"{Math.Round(shownOpacity * 100)}%";
             AngleSlider.Value = _watermarkAngle;
@@ -987,13 +1021,19 @@ public partial class AnnotationToolbar : UserControl
             _opacity = annotation.Opacity;
         }
 
+        if (PenAnnotation.IsHighlighter(annotation))
+        {
+            _highlighterOpacity = Math.Clamp(annotation.HighlighterOpacity, 0.05, 1);
+        }
+
         AngleSlider.Value = _watermarkAngle;
         AngleValue.Text = $"{Math.Round(_watermarkAngle)}°";
 
         LevelSlider.Value = Math.Clamp(_mosaicLevel, LevelSlider.Minimum, LevelSlider.Maximum);
         LevelValue.Text = ((int)Math.Round(_mosaicLevel)).ToString(CultureInfo.InvariantCulture);
-        OpacitySlider.Value = Math.Round(_watermarkOpacity * 100);
-        OpacityValue.Text = $"{Math.Round(_watermarkOpacity * 100)}%";
+        var syncedOpacity = PenAnnotation.IsHighlighter(annotation) ? _highlighterOpacity : _watermarkOpacity;
+        OpacitySlider.Value = Math.Round(syncedOpacity * 100);
+        OpacityValue.Text = $"{Math.Round(syncedOpacity * 100)}%";
 
         if (annotation is TextAnnotation textAnnotation)
         {
@@ -2073,6 +2113,11 @@ public partial class AnnotationToolbar : UserControl
         {
             _eraserOpacity = Math.Clamp(e.NewValue / 100, 0.05, 1);
         }
+        else if (HighlighterActive)
+        {
+            _highlighterOpacity = Math.Clamp(e.NewValue / 100, 0.05, 1);
+            UpdateSwatches(); // the value beside the colour
+        }
         else
         {
             _watermarkOpacity = Math.Clamp(e.NewValue / 100, 0.05, 1);
@@ -2152,7 +2197,7 @@ public partial class AnnotationToolbar : UserControl
     {
         var owner = Window.GetWindow(this);
         // The picker's alpha channel is the element opacity.
-        var alpha = WatermarkActive ? _watermarkOpacity : _opacity;
+        var alpha = ActiveOpacity;
         var picker = new ColorPickerWindow(Color.FromArgb((byte)Math.Round(alpha * 255), _color.R, _color.G, _color.B));
         if (owner != null)
         {
@@ -2165,7 +2210,7 @@ public partial class AnnotationToolbar : UserControl
             var chosen = picker.SelectedColor;
             _customColor = Color.FromRgb(chosen.R, chosen.G, chosen.B);
             _color = _customColor;
-            if (WatermarkActive)
+            if (WatermarkActive || HighlighterActive)
             {
                 OpacitySlider.Value = Math.Clamp(Math.Round(chosen.A / 2.55), OpacitySlider.Minimum, OpacitySlider.Maximum);
             }

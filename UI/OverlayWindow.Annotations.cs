@@ -104,6 +104,24 @@ public partial class OverlayWindow
         _corner = Toolbar.CornerRadius;
         UpdateCursorToPointer();
 
+        // Highlighter transparency is one setting for every highlighter stroke on the canvas.
+        if (_tool == AnnotationTool.Highlighter || _selectedAnnotation is PenAnnotation { Highlight: true } and not CutoutAnnotation and not PolylineAnnotation)
+        {
+            var targetOpacity = Math.Clamp(Toolbar.HighlighterOpacity, 0.05, 1);
+            var strokes = Editor.Items.Where(PenAnnotation.IsHighlighter).ToList();
+            if (strokes.Any(stroke => Math.Abs(stroke.HighlighterOpacity - targetOpacity) > 0.0001))
+            {
+                _history.CheckpointCoalesced(Editor.Items, _selectedAnnotation ?? (object)"highlighter-opacity");
+                foreach (var stroke in strokes)
+                {
+                    stroke.HighlighterOpacity = targetOpacity;
+                }
+
+                UpdateUndoButtons();
+                Editor.InvalidateVisual();
+            }
+        }
+
         if (_textEditor.Target is { } editing)
         {
             AnnotationStyler.Apply(editing, Toolbar, EffectiveScreen);
@@ -257,6 +275,11 @@ public partial class OverlayWindow
                 _history.Checkpoint(Editor.Items);
                 UpdateUndoButtons();
                 pen.Highlight = variant == AnnotationTool.Highlighter;
+                if (pen.Highlight)
+                {
+                    pen.HighlighterOpacity = Toolbar.HighlighterOpacity;
+                }
+
                 Editor.InvalidateVisual();
                 return;
         }

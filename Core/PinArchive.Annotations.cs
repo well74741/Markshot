@@ -24,6 +24,7 @@ public sealed partial class PinArchive
         private void Pen(PenAnnotation p)
         {
             Points(p.Points); Corners(p.Corners); _w.Write(p.Highlight); Number(p.Softness);
+            if (_schemaVersion >= 5) Number(p.HighlighterOpacity);
             _w.Write(p.Pressures != null);
             if (p.Pressures != null) { _w.Write(p.Pressures.Count); foreach (var n in p.Pressures) { if (!float.IsFinite(n)) throw new InvalidDataException(); _w.Write(n); } }
         }
@@ -113,6 +114,7 @@ public sealed partial class PinArchive
         private void Pen(PenAnnotation p)
         {
             p.Points.AddRange(Points()); Corners(p.Corners); p.Highlight = _r.ReadBoolean(); p.Softness = Number();
+            if (_resources.SchemaVersion >= 5) p.HighlighterOpacity = Math.Clamp(Number(), 0.05, 1);
             if (_r.ReadBoolean()) { var count = Count(); p.Pressures = new List<float>(count); for (var i = 0; i < count; i++) { var n = _r.ReadSingle(); if (!float.IsFinite(n)) throw new InvalidDataException(); p.Pressures.Add(n); } }
         }
         private ImageAdjust? Adjust()

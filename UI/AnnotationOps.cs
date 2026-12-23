@@ -39,7 +39,7 @@ internal static class AnnotationOps
             AnnotationTool.Polyline => new PolylineAnnotation { Color = color, Thickness = thickness },
             AnnotationTool.Line => new LineAnnotation { Start = point, End = point, Color = color, Thickness = thickness },
             AnnotationTool.Pen => new PenAnnotation { Color = color, Thickness = thickness, Softness = toolbar.Softness },
-            AnnotationTool.Highlighter => new PenAnnotation { Color = color, Thickness = thickness, Highlight = true, Softness = toolbar.Softness },
+            AnnotationTool.Highlighter => new PenAnnotation { Color = color, Thickness = thickness, Highlight = true, Softness = toolbar.Softness, HighlighterOpacity = toolbar.HighlighterOpacity },
             AnnotationTool.Mosaic => new MosaicAnnotation { Rect = new Rect(point, point), BlockSize = toolbar.MosaicLevel, Blur = toolbar.MosaicBlur, Gaussian = toolbar.MosaicGaussian, Feather = toolbar.MosaicFeather },
             AnnotationTool.Spotlight => new SpotlightAnnotation
             {
@@ -107,6 +107,9 @@ internal static class AnnotationOps
             case MosaicBrushAnnotation brush:
                 brush.Thickness = Math.Clamp(brush.Thickness + step * 2, 4, 80);
                 return brush.Thickness;
+            case PenAnnotation pen when pen.GetType() == typeof(PenAnnotation):
+                annotation.Thickness = Math.Clamp(Math.Round(annotation.Thickness) + step, 1, 100); // pen / highlighter: one notch = one size
+                return annotation.Thickness;
             default:
                 annotation.Thickness = Math.Clamp(Math.Round(annotation.Thickness) + step, 1, 24); // one notch = one size
                 return annotation.Thickness;

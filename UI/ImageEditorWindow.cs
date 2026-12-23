@@ -2829,9 +2829,43 @@ public sealed partial class ImageEditorWindow : PinWindow
         GeometryStep(EditGroup.Cut, () =>
         {
             Realize(picture);
+            FlattenForGeometry(picture);
             var result = ImageOps.PathCrop(picture.Image!, path.Select(point => ToLocal(picture, point)).ToList(), out var origin);
             PlaceLocal(picture, new Rect(origin.X, origin.Y, result.PixelWidth, result.PixelHeight), result);
         });
+    }
+
+    /// <summary>Bakes an element's eraser/cutout masks into its pixels before a geometry operation that samples pixels directly.</summary>
+    private static void FlattenForGeometry(ImageAnnotation picture)
+    {
+        if (picture.Image == null || picture.EraseMasks is not { Count: > 0 })
+        {
+            return;
+        }
+
+        // Render in the bitmap's own pixel space, not the canvas rectangle: a picture scaled
+        // down on the canvas keeps its original resolution, and its existing placement, turn
+        // and mirror stay on the element (only the erased gaps become transparent pixels).
+        // The erased result is the new colouring base, so a reset after keystone does not
+        // bring the erased ink back.
+        var bitmap = picture.Image;
+        var source = (ImageAnnotation)picture.Clone();
+        source.Rect = new Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight);
+        source.Rotation = 0;
+        source.FlipX = false;
+        source.FlipY = false;
+        source.Radius = 0;
+        source.ShadowSize = 0;
+        source.BorderWidth = 0;
+        source.Opacity = 1;
+        source.ElementAdjustment = null;
+        var flattened = ImageOps.Render(bitmap.PixelWidth, bitmap.PixelHeight, dc => AnnotationEditor.DrawItem(dc, source));
+        picture.Image = flattened;
+        picture.Origin = flattened;
+        picture.Adjust = null;
+        picture.EraseMasks = null;
+        picture.MaskCache = null;
+        picture.ClipCache = null;
     }
 
     /// <summary>梯形校正: the target picture; the straightened result stays where the corners were.</summary>
@@ -2845,6 +2879,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         GeometryStep(EditGroup.Cut, () =>
         {
             Realize(picture);
+            FlattenForGeometry(picture);
             var corners = quad.Select(point => ToLocal(picture, point)).ToList();
             var result = ImageOps.Keystone(picture.Image!, corners);
             var x = (corners.Min(p => p.X) + corners.Max(p => p.X)) / 2;
@@ -2913,6 +2948,9 @@ public sealed partial class ImageEditorWindow : PinWindow
         GeometryStep(EditGroup.Cut, () =>
         {
             Realize(picture);
+            // Bake eraser/cutout masks into the pixels first, so a direct crop or keystone
+            // never brings erased ink back.
+            FlattenForGeometry(picture);
             if (Math.Abs(picture.Rotation) < 0.01)
             {
                 // Straight picture: cut in its own pixels (no resampling).
@@ -3026,6 +3064,7 @@ public sealed partial class ImageEditorWindow : PinWindow
         GeometryStep(EditGroup.Cut, () =>
         {
             Realize(picture);
+            FlattenForGeometry(picture);
             var (source, place) = RenderedPicture(picture);
             var image = ImageOps.Warp(source, mesh.Translated(-place.X, -place.Y), out var origin);
             picture.Image = image;

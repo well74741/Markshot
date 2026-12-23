@@ -42,6 +42,9 @@ public abstract class Annotation
 
     public double Opacity { get; set; } = 1.0;
 
+    /// <summary>Highlighter layer opacity (0.05–1), separate from the element-style opacity.</summary>
+    public double HighlighterOpacity { get; set; } = PenAnnotation.DefaultHighlighterOpacity;
+
     public double ShadowSize { get; set; }
     public double BorderWidth { get; set; }
     public Color BorderColor { get; set; } = Colors.White;
@@ -62,6 +65,9 @@ public abstract class Annotation
     }
 
     internal double ColourOpacity => Math.Clamp((ElementAdjustment?.Opacity ?? 100) / 100, 0, 1);
+
+    /// <summary>The opacity of the element's own style, separate from the shared highlighter layer opacity.</summary>
+    internal double StyleOpacity => (Opacity < 0.999 ? Math.Clamp(Opacity, 0.05, 1) : 1) * ColourOpacity;
     protected Color PaintColor => GradePaint(Color);
     private protected Color GradePaint(Color paint) => ElementAdjustment is { } grade
         ? (_colourMap ??= new ImageOps.ColourMap(grade)).Apply(paint) : paint;
@@ -94,6 +100,15 @@ public abstract class Annotation
         var copy = (Annotation)MemberwiseClone();
         copy.Hidden = false; // only the live element is hidden, never a stored step
         copy.EraseMasks = EraseMasks?.Select(m => m.Clone()).ToList();
+        copy._penGeometry = null;
+        copy._penGeometryPoints = null;
+        copy._penGeometryCorners = null;
+        copy._frozenPen = null;
+        copy._frozenPenKey = null;
+        copy._frozenBrush = null;
+        copy._frozenBrushColor = null;
+        copy._layerBrushes = null;
+        copy._layerBrushKey = null;
         copy.MaskCache = null;
         copy.MaskCacheKey = null;
         copy.ClipCache = null;
@@ -232,6 +247,15 @@ public abstract class Annotation
     internal string? MaskCacheKey;
     internal Geometry? ClipCache;
     internal string? ClipCacheKey;
+    internal Geometry? _penGeometry;
+    internal Point[]? _penGeometryPoints;
+    internal int[]? _penGeometryCorners;
+    internal Pen? _frozenPen;
+    internal string? _frozenPenKey;
+    internal Brush? _frozenBrush;
+    internal Color? _frozenBrushColor;
+    internal Brush[]? _layerBrushes;
+    internal string? _layerBrushKey;
 
     /// <summary>
     /// What is left of the element after its erase strokes, to clip it with (null: nothing erased). Built once per size
@@ -971,6 +995,11 @@ public static class Curves
 
 public class PenAnnotation : Annotation
 {
+    public const double DefaultHighlighterOpacity = 0.5;
+
+    public static bool IsHighlighter(Annotation annotation) =>
+        annotation is PenAnnotation { Highlight: true } and not CutoutAnnotation and not PolylineAnnotation;
+
     public List<Point> Points { get; private set; } = new();
 
     /// <summary>Indices of points that start/end a Shift straight segment (drawn with lines, not curves).</summary>
@@ -998,12 +1027,17 @@ public class PenAnnotation : Annotation
     {
         if (Softness < 0.01)
         {
-            draw(1, new SolidColorBrush(color));
+            draw(1, CachedBrush(color));
             return;
         }
 
         var soft = Math.Clamp(Softness, 0, 1);
-        var layers = Math.Clamp((int)Math.Ceiling(width * soft / 1.5), 2, Pressures != null ? 6 : 12);
+        // The softness slider is relative to the stroke thickness. A highlighter is four times wider
+        // than a pen, so basing the layer count on the thickness keeps the same smooth ramp (and the
+        // same number of layers) instead of quadrupling the live drawing work.
+        var weight = Highlight ? Thickness : width;
+        var maxLayers = Pressures != null ? (Highlight ? 3 : 6) : 12;
+        var layers = Math.Clamp((int)Math.Ceiling(weight * soft / 1.5), 2, maxLayers);
         var see = color.A < 255;
         if (see)
         {
@@ -1011,14 +1045,29 @@ public class PenAnnotation : Annotation
         }
 
         var covered = 0.0;
+        var layerKey = $"{color.A},{color.R},{color.G},{color.B}:{layers}:{soft:F4}";
+        if (_layerBrushes == null || _layerBrushKey != layerKey)
+        {
+            var built = new Brush[layers];
+            for (var k = 1; k <= layers; k++)
+            {
+                var t = k / (double)layers;
+                var target = t * t * (3 - 2 * t);
+                var alpha = k == layers ? 1 : 1 - (1 - target) / (1 - covered);
+                covered = target;
+                var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(alpha * 255), color.R, color.G, color.B));
+                brush.Freeze();
+                built[k - 1] = brush;
+            }
+
+            _layerBrushes = built;
+            _layerBrushKey = layerKey;
+        }
+
         for (var k = 1; k <= layers; k++)
         {
-            var t = k / (double)layers;
-            var target = t * t * (3 - 2 * t);
-            var alpha = k == layers ? 1 : 1 - (1 - target) / (1 - covered);
-            covered = target;
             var scale = Math.Max(0.04, 1 - soft * (k - 1) / (layers - 1));
-            draw(scale, new SolidColorBrush(Color.FromArgb((byte)Math.Round(alpha * 255), color.R, color.G, color.B)));
+            draw(scale, _layerBrushes[k - 1]);
         }
 
         if (see)
@@ -1078,7 +1127,37 @@ public class PenAnnotation : Annotation
         return shape;
     }
 
-    public override void Draw(DrawingContext dc)
+    public override void Draw(DrawingContext dc) => DrawCore(dc, 1);
+
+    /// <summary>
+    /// Draws a hard pen / highlighter with its opacity in the brush itself. A single translucent stroke
+    /// needs no opacity layer then (identical to an opaque pen's cost); soft strokes still use layers.
+    /// </summary>
+    public void DrawWithOpacity(DrawingContext dc, double opacity)
+    {
+        opacity = Math.Clamp(opacity, 0, 1);
+        if (Softness >= 0.01)
+        {
+            // Soft strokes are built from several translucent layers: apply the opacity once
+            // to their composed result, not to every layer separately.
+            if (opacity < 0.999)
+            {
+                dc.PushOpacity(opacity);
+                Draw(dc);
+                dc.Pop();
+            }
+            else
+            {
+                Draw(dc);
+            }
+
+            return;
+        }
+
+        DrawCore(dc, opacity);
+    }
+
+    private void DrawCore(DrawingContext dc, double opacity)
     {
         if (Points.Count == 0)
         {
@@ -1086,8 +1165,12 @@ public class PenAnnotation : Annotation
         }
 
         var paint = PaintColor;
-        var baseColor = Highlight ? Color.FromArgb(90, paint.R, paint.G, paint.B) : paint;
+        // Highlighter transparency is applied once for the whole highlighter layer (see AnnotationEditor),
+        // so overlapping strokes never darken each other.
+        var alpha = (byte)Math.Clamp(Math.Round((Highlight ? 255 : paint.A) * opacity), 0, 255);
+        var baseColor = Color.FromArgb(alpha, paint.R, paint.G, paint.B);
 
+        var strokeWidth = Highlight ? Thickness * 4 : Thickness;
         if (Pressures != null && Pressures.Count == Points.Count)
         {
             DrawLayers(dc, baseColor, Pressures.Max(WidthAt), (scale, brush) => dc.DrawGeometry(brush, null, PressureShape(scale)));
@@ -1096,8 +1179,83 @@ public class PenAnnotation : Annotation
 
         if (Points.Count == 1)
         {
-            DrawLayers(dc, baseColor, Thickness, (scale, brush) => dc.DrawEllipse(brush, null, Points[0], Thickness * scale / 2, Thickness * scale / 2));
+            if (Softness < 0.01)
+            {
+                dc.DrawEllipse(CachedBrush(baseColor), null, Points[0], strokeWidth / 2, strokeWidth / 2);
+                return;
+            }
+
+            DrawLayers(dc, baseColor, strokeWidth, (scale, brush) => dc.DrawEllipse(brush, null, Points[0], strokeWidth * scale / 2, strokeWidth * scale / 2));
             return;
+        }
+
+        var geometry = PenGeometry();
+
+        if (Softness < 0.01 && (Pressures == null || Pressures.Count != Points.Count))
+        {
+            var penKey = $"{baseColor.A},{baseColor.R},{baseColor.G},{baseColor.B}:{strokeWidth}";
+            if (_frozenPen == null || _frozenPenKey != penKey)
+            {
+                _frozenPen = new Pen(CachedBrush(baseColor), strokeWidth)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round
+                };
+                _frozenPen.Freeze();
+                _frozenPenKey = penKey;
+            }
+
+            dc.DrawGeometry(null, _frozenPen, geometry);
+            return;
+        }
+
+        DrawLayers(dc, baseColor, strokeWidth, (scale, brush) => dc.DrawGeometry(null, new Pen(brush, strokeWidth * scale)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        }, geometry));
+    }
+
+    private Brush CachedBrush(Color color)
+    {
+        if (_frozenBrush == null || _frozenBrushColor != color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            _frozenBrush = brush;
+            _frozenBrushColor = color;
+        }
+
+        return _frozenBrush;
+    }
+
+    private Geometry PenGeometry()
+    {
+        if (_penGeometry != null && _penGeometryPoints is { } cached && cached.Length == Points.Count)
+        {
+            var cachedCorners = _penGeometryCorners;
+            var cornersMatch = Corners.Count == 0
+                ? cachedCorners is { Length: 0 }
+                : cachedCorners is { } saved && saved.Length == Corners.Count && Corners.SetEquals(saved);
+            if (cornersMatch)
+            {
+                var same = true;
+                for (var i = 0; i < cached.Length; i++)
+                {
+                    if (cached[i] != Points[i])
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+
+                if (same)
+                {
+                    return _penGeometry;
+                }
+            }
         }
 
         var geometry = new StreamGeometry();
@@ -1141,14 +1299,10 @@ public class PenAnnotation : Annotation
         }
 
         geometry.Freeze();
-
-        var strokeWidth = Highlight ? Thickness * 4 : Thickness;
-        DrawLayers(dc, baseColor, strokeWidth, (scale, brush) => dc.DrawGeometry(null, new Pen(brush, strokeWidth * scale)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-            LineJoin = PenLineJoin.Round
-        }, geometry));
+        _penGeometry = geometry;
+        _penGeometryPoints = Points.ToArray();
+        _penGeometryCorners = Corners.Count == 0 ? Array.Empty<int>() : Corners.ToArray();
+        return geometry;
     }
 
     public override Rect Bounds
@@ -1160,10 +1314,19 @@ public class PenAnnotation : Annotation
                 return Rect.Empty;
             }
 
-            var minX = Points.Min(p => p.X);
-            var minY = Points.Min(p => p.Y);
-            var maxX = Points.Max(p => p.X);
-            var maxY = Points.Max(p => p.Y);
+            // One pass: this is called every frame while a stroke is drawn.
+            var minX = double.MaxValue;
+            var minY = double.MaxValue;
+            var maxX = double.MinValue;
+            var maxY = double.MinValue;
+            foreach (var point in Points)
+            {
+                if (point.X < minX) minX = point.X;
+                if (point.X > maxX) maxX = point.X;
+                if (point.Y < minY) minY = point.Y;
+                if (point.Y > maxY) maxY = point.Y;
+            }
+
             return new Rect(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY));
         }
     }

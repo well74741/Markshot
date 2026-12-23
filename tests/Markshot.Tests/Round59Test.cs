@@ -159,7 +159,8 @@ static class Round59Test
             Check(src.Contains("tool.ToolTip = hidden ? null : _listToolTips.GetValueOrDefault(tool);"), "buttons with a list show no tooltip over it");
             var i = src.IndexOf("case ToolFamily.Watermark:", StringComparison.Ordinal);
             Check(!src[i..src.IndexOf("case ToolFamily.Mosaic:", i, StringComparison.Ordinal)].Contains("OpacityGroup.Visibility"), "the watermark has no opacity slider");
-            Check(src.Contains("(WatermarkActive ? _watermarkOpacity : _opacity)"), "its opacity shows beside the colour");
+            Check(src.Contains("var activeOpacity = ActiveOpacity;") && src.Contains("WatermarkActive ? _watermarkOpacity : HighlighterActive ? _highlighterOpacity : _opacity"),
+                "its opacity shows beside the colour");
             Check(Source("UI/OverlayWindow.Input.cs").Contains(": _selection.Contains(point) ? Cursors.SizeAll : Cursors.Arrow"), "outside the area: the plain arrow");
             var button = new FloatButtonWindow(new AppConfig(), _ => { }, () => { }, () => { }) { FullscreenOverride = () => false };
             var headers = (IReadOnlyList<string>)button.GetType().GetMethod("MenuHeaders", Any)!.Invoke(button, null)!;
